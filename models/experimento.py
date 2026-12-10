@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass, field
 
-from .observacion import Observacion
+import pandas as pd
+
+from .observacion import Observacion, tabla_vacia
 from .trayectoria import Trayectoria
 
 
@@ -17,6 +19,10 @@ class Experimento:
     resultados_colectivos: dict[str, float] = field(default_factory=dict)
     # fps que declara el archivo, None si no dice nada; ahi se usa el de --fps
     fps: float | None = None
+    # tabla con una fila por (peaton, frame): id_peaton, frame, x, y, z, flag
+    datos: pd.DataFrame = field(default_factory=tabla_vacia)
+    # cuantas filas saco cada regla de limpieza, pa dejar documentadas las decisiones
+    limpieza: dict[str, int] = field(default_factory=dict)
 
     def fps_efectivo(self, fps_por_defecto: float) -> float:
         """fps propio del experimento si lo trae, si no el que viene por defecto"""

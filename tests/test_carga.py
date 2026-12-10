@@ -14,6 +14,14 @@ CABECERA_CM = CABECERA_M.replace("[in m]", "[in cm]")
 
 
 class TestCargaExperimentos(unittest.TestCase):
+    
+    def test_la_tabla_trae_columnas_y_tipos(self):
+        self._escribir("g.txt", [CABECERA_M, "1\t100\t1.5\t2.5\t1.7\t0.1\t-1\t1"])
+        (exp,), _ = self._cargar(self.dir / "g.txt")
+        self.assertEqual(list(exp.datos.columns), ["id_peaton", "frame", "x", "y", "z", "flag"])
+        self.assertEqual(str(exp.datos["frame"].dtype), "int64")
+        self.assertEqual(str(exp.datos["x"].dtype), "float64")
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
