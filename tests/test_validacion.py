@@ -5,18 +5,22 @@ import io
 import unittest
 
 from models.experimento import Experimento
-from models.observacion import Observacion
+from models.observacion import Observacion, a_tabla
 from pipeline.contexto import ContextoPipeline
 from stages.validacion import ValidacionExperimentos
 
 CONTEXTO = ContextoPipeline(None, None, 16.0)
 
 
-def validar(observaciones, **opciones):
-    exp = Experimento("prueba", observaciones=observaciones)
+def validar_experimento(observaciones, fps=None, **opciones):
+    exp = Experimento("prueba", datos=a_tabla(observaciones), fps=fps)
     with contextlib.redirect_stdout(io.StringIO()):
         (resultado,) = ValidacionExperimentos(**opciones).ejecutar([exp], CONTEXTO)
-    return resultado.observaciones
+    return resultado
+
+
+def validar(observaciones, **opciones):
+    return validar_experimento(observaciones, **opciones).datos
 
 
 def camina(id_peaton, n=10, y0=0.0, paso=0.0625):
@@ -32,7 +36,7 @@ class TestValidacion(unittest.TestCase):
         obs = camina(1) + [Observacion(1, 20, 0.0, -1260.0, 1.7), Observacion(1, 21, 0.0, 428.0, 1.7)]
         resultado = validar(obs)
         self.assertEqual(len(resultado), 10)
-        self.assertTrue(all(abs(o.y) < 15 for o in resultado))
+        self.assertTrue((resultado["y"].abs() < 15).all())
 
     def test_elimina_x_fuera_del_corredor(self):
         obs = camina(1) + [Observacion(1, 20, 9.0, 1.0, 1.7)]
@@ -42,7 +46,14 @@ class TestValidacion(unittest.TestCase):
         obs = camina(1)
         obs[5] = Observacion(1, 5, 3.0, obs[5].y, 1.7)
         resultado = validar(obs)
-        self.assertEqual([o.frame for o in resultado], [0, 1, 2, 3, 4, 6, 7, 8, 9])
+        self.assertEqual(resultado["frame"].tolist(), [0, 1, 2, 3, 4, 6, 7, 8, 9])
+
+    def test_salto_de_un_peaton_no_afecta_a_otro(self):
+        malo = camina(1)
+        malo[5] = Observacion(1, 5, 3.0, malo[5].y, 1.7)
+        resultado = validar(malo + camina(2))
+        self.assertEqual((resultado["id_peaton"] == 2).sum(), 10)
+        self.assertEqual((resultado["id_peaton"] == 1).sum(), 9)
 
     def test_hueco_de_frames_no_cuenta_como_salto(self):
         # 1 m en 16 frames es 1 m/s aunque falten frames en el medio
@@ -51,19 +62,25 @@ class TestValidacion(unittest.TestCase):
 
     def test_descarta_trayectorias_demasiado_cortas(self):
         obs = camina(1) + camina(2, n=1)
-        self.assertEqual({o.id_peaton for o in validar(obs)}, {1})
+        self.assertEqual(set(validar(obs)["id_peaton"]), {1})
 
     def test_frames_repetidos_se_quedan_con_el_primero(self):
         obs = camina(1, n=3) + [Observacion(1, 2, 0.0, 0.5, 1.7)]
-        self.assertEqual([o.frame for o in validar(obs)], [0, 1, 2])
+        resultado = validar(obs)
+        self.assertEqual(resultado["frame"].tolist(), [0, 1, 2])
+        self.assertAlmostEqual(resultado["y"].iloc[-1], 2 * 0.0625)
+
+    def test_ordena_por_peaton_y_frame(self):
+        obs = list(reversed(camina(2, n=3))) + list(reversed(camina(1, n=3)))
+        resultado = validar(obs)
+        self.assertEqual(resultado["id_peaton"].tolist(), [1, 1, 1, 2, 2, 2])
+        self.assertEqual(resultado["frame"].tolist(), [0, 1, 2, 0, 1, 2])
 
     def test_los_saltos_usan_el_fps_del_experimento(self):
         obs = [Observacion(1, f, 0.0, f * 0.18, 1.7) for f in range(10)]
         for fps, esperado in ((None, 10), (25.0, 10), (32.0, 1)):
-            exp = Experimento("a", observaciones=list(obs), fps=fps)
-            with contextlib.redirect_stdout(io.StringIO()):
-                (resultado,) = ValidacionExperimentos(min_observaciones=1).ejecutar([exp], CONTEXTO)
-            self.assertEqual(len(resultado.observaciones), esperado, fps)
+            resultado = validar_experimento(obs, fps=fps, min_observaciones=1).datos
+            self.assertEqual(len(resultado), esperado, fps)
 
     def test_el_rango_por_defecto_deja_los_bordes_del_corredor(self):
         # el corredor mide 5 m de ancho, un peaton pegado a la pared esta a 2.4 m
@@ -74,6 +91,22 @@ class TestValidacion(unittest.TestCase):
         obs = camina(1) + [Observacion(1, 10, 0.0, 0.7, 1.7, flag=12)]
         self.assertEqual(len(validar(obs, solo_flag_1=True)), 10)
         self.assertEqual(len(validar(obs)), 11)
+
+    def test_registra_lo_que_saca_cada_regla(self):
+        obs = camina(1, n=5) + [
+            Observacion(1, 20, 0.0, -1260.0, 1.7),  # fuera de rango
+            Observacion(1, -3, 0.0, 0.0, 1.7),  # frame negativo
+            Observacion(1, 4, 0.0, 0.25, 1.7),  # frame repetido
+        ] + camina(2, n=1)  # trayectoria corta
+        limpieza = validar_experimento(obs).limpieza
+        self.assertEqual(limpieza["fuera_de_rango"], 1)
+        self.assertEqual(limpieza["frames_invalidos"], 1)
+        self.assertEqual(limpieza["frames_duplicados"], 1)
+        self.assertEqual(limpieza["saltos_imposibles"], 0)
+        self.assertEqual(limpieza["trayectorias_cortas"], 1)
+
+    def test_tabla_vacia_no_se_cae(self):
+        self.assertTrue(validar([]).empty)
 
 
 if __name__ == "__main__":

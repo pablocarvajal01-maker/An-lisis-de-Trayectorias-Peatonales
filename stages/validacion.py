@@ -1,9 +1,22 @@
-"""Etapa de validación y filtrado de observaciones y trayectorias."""
+"""Etapa de validación y filtrado de las observaciones de cada experimento.
 
-import math
+Todas las reglas trabajan sobre el DataFrame del experimento y quedan contadas en
+experimento.limpieza, pa poder documentar que se saco y por que:
+
+  fuera_de_rango       flag pedido o posicion fuera del rango fisico, como basura como y = -1260
+  frames_invalidos     frame negativo
+  frames_duplicados    mismo peaton o frame repetido, se queda la primera fila
+  saltos_imposibles    puntos que implican una velocidad sobre velocidad_max
+  trayectorias_cortas  filas de peatones con menos de min_observaciones
+"""
+
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
 
 from models.experimento import Experimento
-from models.observacion import Observacion
+from models.observacion import a_observaciones
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
 
@@ -22,10 +35,9 @@ class ValidacionExperimentos(EtapaPipeline[list[Experimento], list[Experimento]]
         self.solo_flag_1 = solo_flag_1
         self.min_observaciones = min_observaciones
         # rango fisico aceptado en m, el corredor mide 5 m de ancho asi que 3.5 deja margen
-        # solo saca basura como y = -1260
         self.x_max_abs = x_max_abs
         self.y_max_abs = y_max_abs
-        # velocidad maxima creible entre dos observaciones consecutivas en m/s; nadie camina a 5 y sobre eso es ruido del tracking
+        # velocidad maxima creible entre dos observaciones en m/s; sobre eso es ruido del tracking
         self.velocidad_max = velocidad_max
 
     def ejecutar(
@@ -34,85 +46,93 @@ class ValidacionExperimentos(EtapaPipeline[list[Experimento], list[Experimento]]
         contexto: ContextoPipeline,
     ) -> list[Experimento]:
         """Aplica las validaciones sobre cada experimento cargado."""
-        experimentos_validados = []
+        validados = []
         for exp in experimentos:
-            exp_validado, fuera_de_rango, saltos = self._validar_experimento(exp, exp.fps_efectivo(contexto.fps))
-            experimentos_validados.append(exp_validado)
+            datos, conteo = self._validar(exp.datos, exp.fps_efectivo(contexto.fps))
+            validados.append(replace(
+                exp, datos=datos, observaciones=a_observaciones(datos),
+                limpieza={**exp.limpieza, **conteo},
+            ))
             print(
-                f"  Validación {exp.nombre}: {len(exp.observaciones)} obs iniciales "
-                f"-> {len(exp_validado.observaciones)} obs finales "
-                f"({fuera_de_rango} fuera de rango, {saltos} saltos imposibles)."
+                f"  Validación {exp.nombre}: {len(exp.datos)} obs iniciales -> {len(datos)} obs finales "
+                f"({conteo['fuera_de_rango']} fuera de rango, {conteo['saltos_imposibles']} saltos imposibles)."
             )
-        return experimentos_validados
+        return validados
 
-    def _es_valida(self, obs: Observacion) -> bool:
-        """Dice si la observacion cumple el flag pedido y cae en el rango fisico"""
-        if self.solo_flag_1 and obs.flag != 1:
-            return False
-        return abs(obs.x) <= self.x_max_abs and abs(obs.y) <= self.y_max_abs
+    def _validar(self, datos: pd.DataFrame, fps: float) -> tuple[pd.DataFrame, dict[str, int]]:
+        """Devuelve la tabla limpia, ordenada por peaton y frame, y cuantas filas saco cada regla"""
+        conteo: dict[str, int] = {}
 
-    def _quitar_saltos(self, observaciones: list[Observacion], fps: float) -> list[Observacion]:
-        """Descarta los puntos que implican una velocidad imposible
+        # 1. rango fisico y flag, todo con mascaras booleanas
+        validas = (datos["x"].abs() <= self.x_max_abs) & (datos["y"].abs() <= self.y_max_abs)
+        if self.solo_flag_1:
+            validas &= datos["flag"] == 1
+        conteo["fuera_de_rango"] = int((~validas).sum())
+        datos = datos[validas]
 
-        Cada punto se compara con el ultimo aceptado y no con el anterior bruto x siaca,
-        por lo cual un punto malo aislado se descarta y el siguiente bueno se conserva
-        recibe las observaciones de un peaton ordenadas por frame y sin frames repetidos
+        # 2. frames negativos
+        conteo["frames_invalidos"] = int((datos["frame"] < 0).sum())
+        datos = datos[datos["frame"] >= 0]
+
+        # 3. orden temporal y duplicados: sort estable, asi entre frames repetidos queda el primero leido
+        datos = datos.sort_values(["id_peaton", "frame"], kind="stable")
+        duplicados = datos.duplicated(["id_peaton", "frame"], keep="first")
+        conteo["frames_duplicados"] = int(duplicados.sum())
+        datos = datos[~duplicados]
+
+        # 4. saltos imposibles
+        sin_saltos = self._mascara_sin_saltos(datos, fps)
+        conteo["saltos_imposibles"] = int((~sin_saltos).sum())
+        datos = datos[sin_saltos]
+
+        # 5. trayectorias demasiado cortas
+        largo = datos.groupby("id_peaton")["frame"].transform("size")
+        cortas = largo < self.min_observaciones
+        conteo["trayectorias_cortas"] = int(cortas.sum())
+        datos = datos[~cortas]
+
+        return datos.reset_index(drop=True), conteo
+
+    def _mascara_sin_saltos(self, datos: pd.DataFrame, fps: float) -> np.ndarray:
+        """True pa las filas que se quedan
+
+        La regla compara cada punto con el ultimo punto ACEPTADO (no con el anterior bruto),
+        asi un punto malo aislado se descarta y el siguiente bueno se conserva. Eso hace que la
+        decision de cada punto dependa de las anteriores, y por eso no se puede vectorizar entera.
+
+        Lo que si se vectoriza: se calcula la velocidad contra el punto anterior de todos los
+        puntos a la vez, y solo los peatones que tienen algun salto pasan por el recorrido
+        secuencial. Si un peaton no tiene ningun salto, la regla secuencial lo deja entero igual.
+        La tabla tiene que venir ordenada por peaton y frame y sin frames repetidos.
         """
-        aceptadas: list[Observacion] = []
-        for obs in observaciones:
-            if aceptadas:
-                ultima = aceptadas[-1]
-                dt = (obs.frame - ultima.frame) / fps
-                distancia = math.hypot(obs.x - ultima.x, obs.y - ultima.y)
-                if distancia / dt > self.velocidad_max:
-                    continue
-            aceptadas.append(obs)
-        return aceptadas
+        mascara = np.ones(len(datos), dtype=bool)
+        if len(datos) < 2:
+            return mascara
+        ids = datos["id_peaton"].to_numpy()
+        frames = datos["frame"].to_numpy()
+        x, y = datos["x"].to_numpy(), datos["y"].to_numpy()
 
-    def _validar_experimento(
-        self,
-        experimento: Experimento,
-        fps: float,
-    ) -> tuple[Experimento, int, int]:
-        """Devuelve el experimento validado, los puntos fuera de rango y los saltos descartados"""
-        # 1. Filtrar observaciones individuales según flag o validez básica
-        observaciones_validas = list(filter(self._es_valida, experimento.observaciones))
-        fuera_de_rango = len(experimento.observaciones) - len(observaciones_validas)
+        mismo_peaton = ids[1:] == ids[:-1]
+        dt = np.diff(frames) / fps
+        velocidad = np.hypot(np.diff(x), np.diff(y)) / np.where(dt > 0, dt, np.inf)
+        salto = mismo_peaton & (velocidad > self.velocidad_max)
+        if not salto.any():
+            return mascara
 
-        # 2. Agrupar por peatón para validar tamaño de trayectoria
-        por_peaton: dict[int, list[Observacion]] = {}
-        for obs in observaciones_validas:
-            por_peaton.setdefault(obs.id_peaton, []).append(obs)
-
-        observaciones_filtradas: list[Observacion] = []
-        saltos = 0
-        for obs_list in por_peaton.values():
-            # Ordenar temporalmente por frame por seguridad
-            obs_list.sort(key=lambda o: o.frame)
-
-            # Validar que los frames sean estrictamente crecientes (sin duplicados exactos de frame maliciosos)
-            obs_unicas_frame = []
-            ultimo_frame = -1
-            for obs in obs_list:
-                if obs.frame > ultimo_frame:
-                    obs_unicas_frame.append(obs)
-                    ultimo_frame = obs.frame
-
-            # Quitar los saltos imposibles de posicion
-            sin_saltos = self._quitar_saltos(obs_unicas_frame, fps)
-            saltos += len(obs_unicas_frame) - len(sin_saltos)
-
-            # Descartar si tiene menos observaciones que el mínimo requerido
-            if len(sin_saltos) >= self.min_observaciones:
-                observaciones_filtradas.extend(sin_saltos)
-
-        # Retornar un nuevo objeto Experimento con las observaciones validadas
-        validado = Experimento(
-            nombre=experimento.nombre,
-            observaciones=observaciones_filtradas,
-            trayectorias=experimento.trayectorias,
-            resultados_individuales=experimento.resultados_individuales,
-            resultados_colectivos=experimento.resultados_colectivos,
-            fps=experimento.fps,
-        )
-        return validado, fuera_de_rango, saltos
+        # limites [inicio, fin) de cada peaton en la tabla ordenada
+        cortes = np.flatnonzero(~mismo_peaton) + 1
+        inicios = np.concatenate(([0], cortes))
+        fines = np.concatenate((cortes, [len(datos)]))
+        # peatones con al menos un salto (salto[i] es el paso de la fila i a la i+1)
+        filas_con_salto = np.flatnonzero(salto) + 1
+        peatones = np.unique(np.searchsorted(inicios, filas_con_salto, side="right") - 1)
+        for p in peatones:
+            ini, fin = inicios[p], fines[p]
+            ultimo = ini
+            for i in range(ini + 1, fin):
+                dt_i = (frames[i] - frames[ultimo]) / fps
+                if np.hypot(x[i] - x[ultimo], y[i] - y[ultimo]) / dt_i > self.velocidad_max:
+                    mascara[i] = False
+                else:
+                    ultimo = i
+        return mascara
