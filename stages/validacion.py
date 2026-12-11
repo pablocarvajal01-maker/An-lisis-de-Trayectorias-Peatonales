@@ -208,13 +208,16 @@ class ValidacionExperimentos(EtapaPipeline[list[Experimento], list[Experimento]]
         # peatones con al menos un salto (salto[i] es el paso de la fila i a la i+1)
         filas_con_salto = np.flatnonzero(salto) + 1
         peatones = np.unique(np.searchsorted(inicios, filas_con_salto, side="right") - 1)
+        # el recorrido secuencial va con listas de Python: es mucho mas rapido que indexar
+        # arreglos de NumPy elemento por elemento
+        vmax, hipot = self.velocidad_max, math.hypot
         for p in peatones:
-            ini, fin = inicios[p], fines[p]
-            ultimo = ini
-            for i in range(ini + 1, fin):
-                dt_i = (frames[i] - frames[ultimo]) / fps
-                if np.hypot(x[i] - x[ultimo], y[i] - y[ultimo]) / dt_i > self.velocidad_max:
-                    mascara[i] = False
+            ini, fin = int(inicios[p]), int(fines[p])
+            f, xs, ys = frames[ini:fin].tolist(), x[ini:fin].tolist(), y[ini:fin].tolist()
+            ultimo = 0
+            for i in range(1, fin - ini):
+                if hipot(xs[i] - xs[ultimo], ys[i] - ys[ultimo]) / ((f[i] - f[ultimo]) / fps) > vmax:
+                    mascara[ini + i] = False
                 else:
                     ultimo = i
         return mascara

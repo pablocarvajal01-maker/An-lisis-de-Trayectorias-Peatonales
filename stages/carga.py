@@ -11,6 +11,7 @@ from models.experimento import Experimento
 from models.observacion import COLUMNAS_OBSERVACION, TIPOS_OBSERVACION
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+from pipeline.paralelo import mapear
 
 COLUMNAS_ESPERADAS = ("number", "frame", "x", "y", "z", "rot", "id", "flag")
 
@@ -34,15 +35,28 @@ _FRAMERATE = re.compile(r"#\s*framerate\s*:\s*([^\s]+)", re.IGNORECASE)
 class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
     """Carga una colección de experimentos desde la ruta configurada."""
 
+    def __init__(self, procesos: int | None = None, bytes_minimos_paralelo: int = 20_000_000) -> None:
+        # procesos pa leer varios archivos a la vez (None = los nucleos, 1 = en serie);
+        # con menos de bytes_minimos_paralelo bytes en total no vale la pena levantarlos
+        self.procesos = procesos
+        self.bytes_minimos_paralelo = bytes_minimos_paralelo
+
     def ejecutar(
         self,
         entrada: None,
         contexto: ContextoPipeline,
     ) -> list[Experimento]:
         """Carga los experimentos indicados por la configuracion"""
-        experimentos = [self._cargar_archivo(ruta) for ruta in self._listar_archivos(contexto.ruta_entrada)]
+        rutas = self._listar_archivos(contexto.ruta_entrada)
+        peso = sum(ruta.stat().st_size for ruta in rutas)
+        procesos = self.procesos if peso >= self.bytes_minimos_paralelo else 1
+        experimentos = mapear(self._cargar_archivo, [(ruta,) for ruta in rutas], procesos)
         for experimento in experimentos:
             print(f"  {experimento.nombre}: {len(experimento.datos)} observaciones")
+            descartadas = experimento.limpieza.get("lineas_malformadas", 0)
+            if descartadas:
+                # no llegamos y las botamos, avisamos cuántas fueron
+                print(f"    Ojo: traía {descartadas} líneas malformadas y las salté.")
             if experimento.fps is not None:
                 print(f"    el archivo declara {experimento.fps:g} fps")
         return experimentos
@@ -65,9 +79,6 @@ class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
         escalas = {"x": 1.0, "y": 1.0, "z": 1.0} if simple else self._leer_escalas(ruta, cabecera)
         fps = self._leer_framerate(cabecera, ruta)
         datos, descartadas = self._leer_tabla(ruta, escalas, simple)
-        if descartadas:
-            # no llegamos y las botamos, avisamos cuántas fueron
-            print(f"  Ojo: {ruta.name} traía {descartadas} líneas malformadas y las salté.")
         return Experimento(
             nombre=ruta.stem,
             datos=datos,
