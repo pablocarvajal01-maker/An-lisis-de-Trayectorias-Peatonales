@@ -97,6 +97,11 @@ def crear_parser() -> argparse.ArgumentParser:
 
 def main(argumentos: Sequence[str] | None = None) -> int:
     """Configura y ejecuta las etapas del pipeline"""
+    # Windows redirige la salida en cp1252 y los mensajes llevan rho, s barra, etc.
+    for flujo in (sys.stdout, sys.stderr):
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+
     configuracion = crear_parser().parse_args(argumentos)
     try:
         contexto = ContextoPipeline(
