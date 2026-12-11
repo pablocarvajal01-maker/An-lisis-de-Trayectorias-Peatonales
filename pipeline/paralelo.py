@@ -20,7 +20,7 @@ def mapear(
     procesos=None usa los nucleos de la maquina (con tope en la cantidad de tareas) y
     procesos=1 fuerza el modo en serie. El orden del resultado es el de los argumentos y
     las excepciones de la funcion se propagan con su mismo tipo. funcion tiene que poder
-    pasarse a otro proceso (funcion de modulo o metodo de un objeto simple)
+    pasarse a otro proceso (funcion de modulo o metodo de un objeto simple).
     """
     argumentos = list(argumentos)
     if procesos is None:
@@ -35,3 +35,25 @@ def mapear(
     except BrokenProcessPool:
         # si el sistema no deja crear procesos, se hace en serie igual
         return [funcion(*a) for a in argumentos]
+
+
+def _guardar_csv(tabla: Any, ruta: Any, opciones: dict[str, Any]) -> None:
+    tabla.to_csv(ruta, **opciones)
+
+
+def guardar_csvs(
+    tareas: Sequence[tuple[Any, Any, dict[str, Any]]],
+    procesos: int | None = None,
+    filas_minimas: int = 200_000,
+) -> None:
+    """Guarda varias tablas (tabla, ruta, opciones de to_csv) a la vez, una por proceso.
+
+    to_csv es lo mas lento de las etapas que exportan millones de filas y no se acelera con
+    hilos, pero cada archivo es independiente, asi que se reparten entre procesos. El archivo
+    que sale es exactamente el mismo que con tabla.to_csv(ruta, **opciones). Con pocas filas
+    en total se escribe en serie, porque levantar procesos cuesta mas que ganar.
+    """
+    tareas = list(tareas)
+    if sum(len(t[0]) for t in tareas) < filas_minimas:
+        procesos = 1
+    mapear(_guardar_csv, tareas, procesos)

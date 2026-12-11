@@ -34,6 +34,10 @@ from models.corredor import Corredor
 from models.experimento import Experimento
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+from pipeline.paralelo import guardar_csvs
+
+# separacion en m entre frames dentro del arbol (mayor que cualquier distancia dentro del corredor)
+SEPARACION_FRAMES = 1.0e4
 
 ARCHIVO_RESUMEN_ESPACIAMIENTO = "espaciamiento_resumen.csv"
 CARPETA_ESPACIAMIENTO = "espaciamiento"
@@ -139,12 +143,11 @@ class AnalisisEspaciamiento(EtapaPipeline[list[Experimento], list[Experimento]])
                 if con_esp:
                     carpeta = salida / CARPETA_ESPACIAMIENTO
                     carpeta.mkdir(parents=True, exist_ok=True)
-                    for exp in con_esp:
-                        exp.espaciamiento.to_csv(
-                            carpeta / f"{exp.nombre}.csv",
-                            index=False,
-                            float_format="%.6f",
-                        )
+                    # escribir 9 CSV de ~200 mil filas es lo mas lento de la etapa: va en procesos
+                    guardar_csvs([
+                        (exp.espaciamiento, carpeta / f"{exp.nombre}.csv", {"index": False, "float_format": "%.6f"})
+                        for exp in con_esp
+                    ])
                     print(f"  {CARPETA_ESPACIAMIENTO}/: {len(con_esp)} archivos exportados")
 
         return experimentos
@@ -189,49 +192,38 @@ class AnalisisEspaciamiento(EtapaPipeline[list[Experimento], list[Experimento]])
         inicios = np.concatenate(([0], cortes))
         fines = np.concatenate((cortes, [len(frames)]))
 
-        out_ids: list[np.ndarray] = []
-        out_frames: list[np.ndarray] = []
-        out_x: list[np.ndarray] = []
-        out_y: list[np.ndarray] = []
-        out_n_frame: list[np.ndarray] = []
-        out_s_mean: list[np.ndarray] = []
-        out_s_min: list[np.ndarray] = []
-        out_s_max: list[np.ndarray] = []
-
+        # Todos los frames se resuelven con un solo arbol: a cada punto se le agrega una tercera
+        # coordenada = indice de su frame * SEPARACION_FRAMES. Como la separacion es mayor que
+        # cualquier distancia dentro del corredor, los K+1 vecinos mas cercanos de un punto son
+        # siempre del mismo frame (los frames con menos de K+1 peatones ya se sacan antes), y
+        # las distancias salen identicas a hacer un arbol por frame.
         min_peatones = k + 1
-        for ini, fin in zip(inicios, fines):
-            n_f = int(fin - ini)
-            if n_f < min_peatones:
-                diag["n_frames_excluidos_pocos_peatones"] += 1
-                continue
+        n_por_frame = fines - inicios
+        grupo = np.repeat(np.arange(len(inicios)), n_por_frame)
+        frame_suficiente = n_por_frame >= min_peatones
+        fila_valida = frame_suficiente[grupo]
+        diag["n_frames_excluidos_pocos_peatones"] = int((~frame_suficiente).sum())
+        diag["n_obs_fuera_zona_objetivo"] = int((~en_zona & fila_valida).sum())
 
-            mascara_obj = en_zona[ini:fin]
-            n_fuera = int((~mascara_obj).sum())
-            diag["n_obs_fuera_zona_objetivo"] += n_fuera
-            if not mascara_obj.any():
-                continue
-
-            diag["n_frames_evaluados"] += 1
-            coords_todos = np.column_stack((xs[ini:fin], ys[ini:fin]))
-            coords_obj = coords_todos[mascara_obj]
-
-            # cKDTree euclidiano sin boxsize (corredor no periódico)
-            arbol = cKDTree(coords_todos)
-            distancias, _ = arbol.query(coords_obj, k=min_peatones)
-            # la columna 0 corresponde al propio peatón (distancia 0); columnas 1..K son los K vecinos
-            vecinos = distancias[:, 1:]
-
-            out_ids.append(ids[ini:fin][mascara_obj])
-            out_frames.append(frames[ini:fin][mascara_obj])
-            out_x.append(coords_obj[:, 0])
-            out_y.append(coords_obj[:, 1])
-            out_n_frame.append(np.full(len(coords_obj), n_f, dtype="int64"))
-            out_s_mean.append(np.mean(vecinos, axis=1))
-            out_s_min.append(vecinos[:, 0])
-            out_s_max.append(vecinos[:, -1])
-
-        if not out_ids:
+        objetivo = en_zona & fila_valida
+        diag["n_frames_evaluados"] = int((np.bincount(grupo[objetivo], minlength=len(inicios)) > 0).sum())
+        if not objetivo.any():
             return _tabla_espaciamiento_vacia(), diag
+
+        coords = np.column_stack((xs, ys, grupo * SEPARACION_FRAMES))
+        arbol = cKDTree(coords[fila_valida])
+        # la columna 0 es el propio peaton (distancia 0); las columnas 1..K son los K vecinos
+        distancias, _ = arbol.query(coords[objetivo], k=min_peatones, workers=-1)
+        vecinos = distancias[:, 1:]
+
+        out_ids = [ids[objetivo]]
+        out_frames = [frames[objetivo]]
+        out_x = [xs[objetivo]]
+        out_y = [ys[objetivo]]
+        out_n_frame = [n_por_frame[grupo[objetivo]].astype("int64")]
+        out_s_mean = [np.mean(vecinos, axis=1)]
+        out_s_min = [vecinos[:, 0]]
+        out_s_max = [vecinos[:, -1]]
 
         esp_df = pd.DataFrame({
             "id_peaton": np.concatenate(out_ids),

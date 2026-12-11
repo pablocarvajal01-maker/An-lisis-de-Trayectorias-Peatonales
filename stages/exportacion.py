@@ -8,6 +8,7 @@ from models.experimento import Experimento
 from models.resultado_analisis import ResultadoAnalisis
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+from pipeline.paralelo import guardar_csvs
 
 # una fila es un dict columna -> valor, cada tabla es una lista de filas
 Fila = dict[str, object]
@@ -60,11 +61,14 @@ class ExportacionResultados(EtapaPipeline[ResultadoAnalisis, None]):
             return
         carpeta = ruta_salida / "datos_validados"
         carpeta.mkdir(parents=True, exist_ok=True)
+        tareas = []
         for exp in con_datos:
             tabla = exp.datos.copy()
             for col in tabla.select_dtypes(include="floating").columns:
                 tabla[col] = tabla[col].round(6)
-            tabla.to_csv(carpeta / f"{exp.nombre}.csv", index=False, lineterminator="\n")
+            tareas.append((tabla, carpeta / f"{exp.nombre}.csv", {"index": False, "lineterminator": "\n"}))
+        # son varios millones de filas en total: se escriben en procesos
+        guardar_csvs(tareas)
         print(f"  datos_validados/: {len(con_datos)} archivos exportados")
 
     @staticmethod

@@ -7,11 +7,12 @@ Operacion comparada: la rapidez de cada tramo, v_i = d_i / dt_i.
                 DataFrame; muestra cuanto se paga por el trabajo extra y por pandas
 
 Cada version se ejecuta una vez de calentamiento (que tambien sirve pa comparar resultados)
-y despues 'repeticiones' veces con timeit; se reporta la mediana y el minimo. 
-La mediana es la medida representativa por que no la mueven las pausas ocasionales del sistema operativo.
-No se mide la construccion de los objetos Trayectoria, que ya existen en el pipeline.
+y despues 'repeticiones' veces con timeit; se reporta la mediana y el minimo. La mediana es
+la medida representativa: no la mueven las pausas ocasionales del sistema operativo.
+Los objetos Trayectoria del Lab 1 se arman antes de medir (si el experimento no los trae ya
+en exp.trayectorias) y solo viven mientras dura el benchmark; esa construccion no se mide.
 
-Resultado: benchmark_vectorizacion.csv en la carpeta de salida, una fila por experimento
+Resultado: benchmark_vectorizacion.csv en la carpeta de salida, una fila por experimento.
 """
 
 import timeit
@@ -24,12 +25,13 @@ from models.experimento import Experimento
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
 from stages.cinematica import AnalisisCinematico, rapidez_por_tramo
+from stages.preparacion import PreparacionTrayectorias
 
 NOMBRE_ARCHIVO = "benchmark_vectorizacion.csv"
 
 
 class BenchmarkVectorizacion(EtapaPipeline[list[Experimento], list[Experimento]]):
-    """Mide tiempos y diferencias numericas entre bucle y vectorizado"""
+    """Mide tiempos y diferencias numericas entre bucle y vectorizado; no cambia los datos."""
 
     def __init__(self, repeticiones: int = 5, tolerancia: float = 1e-9) -> None:
         if isinstance(repeticiones, bool) or not isinstance(repeticiones, int) or repeticiones < 1:
@@ -61,8 +63,11 @@ class BenchmarkVectorizacion(EtapaPipeline[list[Experimento], list[Experimento]]
         return experimentos
 
     def _medir(self, exp: Experimento, fps: float) -> dict[str, object]:
+        # las trayectorias solo las usa el bucle del Lab 1, asi que ya no se arman en el pipeline
+        trayectorias = exp.trayectorias or PreparacionTrayectorias()._reconstruir_trayectorias(exp)
+
         def bucle():
-            return [v for tray in exp.trayectorias for v in tray.velocidades_tramos(fps)]
+            return [v for tray in trayectorias for v in tray.velocidades_tramos(fps)]
 
         def vectorizado():
             return rapidez_por_tramo(exp.datos, fps)
@@ -70,7 +75,7 @@ class BenchmarkVectorizacion(EtapaPipeline[list[Experimento], list[Experimento]]
         def etapa():
             return AnalisisCinematico.calcular_tramos(exp.datos, fps)
 
-        # calentamiento y comparacion de resultados (mismo orden: peaton y frame ;P)
+        # calentamiento y comparacion de resultados (mismo orden: peaton y frame)
         v_bucle = np.asarray(bucle(), dtype=float)
         v_vector = vectorizado()
         etapa()
@@ -88,7 +93,7 @@ class BenchmarkVectorizacion(EtapaPipeline[list[Experimento], list[Experimento]]
         return {
             "experimento": exp.nombre,
             "n_observaciones": len(exp.datos),
-            "n_peatones": len(exp.trayectorias),
+            "n_peatones": len(trayectorias),
             "n_tramos": len(v_vector),
             "repeticiones": self.repeticiones,
             "t_bucle_mediana_s": mediana_bucle,

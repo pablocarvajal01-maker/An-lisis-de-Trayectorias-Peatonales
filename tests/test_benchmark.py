@@ -48,6 +48,15 @@ class TestRapidezPorTramo(unittest.TestCase):
 
 
 class TestBenchmark(unittest.TestCase):
+    def test_arma_las_trayectorias_si_el_experimento_no_las_trae(self):
+        con = experimento()
+        sin = Experimento("sin", datos=con.datos)
+        etapa, _ = correr([sin], repeticiones=1)
+        self.assertEqual(sin.trayectorias, [])  # no las deja guardadas
+        fila = etapa.resultados.iloc[0]
+        self.assertEqual(fila["n_peatones"], 3)
+        self.assertTrue(fila["consistente"])
+
     def test_una_fila_por_experimento_y_consistente(self):
         etapa, _ = correr([experimento("a"), experimento("b", n=40)], repeticiones=2)
         r = etapa.resultados

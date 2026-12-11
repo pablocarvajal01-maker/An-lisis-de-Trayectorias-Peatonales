@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 
 from pipeline.contexto import ContextoPipeline
-from pipeline.paralelo import mapear
+import pandas as pd
+
+from pipeline.paralelo import guardar_csvs, mapear
 from stages.carga import CargaExperimentos
 
 
@@ -39,6 +41,23 @@ class TestMapear(unittest.TestCase):
     def test_las_excepciones_conservan_su_tipo(self):
         with self.assertRaises(ValueError):
             mapear(falla, [(1,), (2,)], procesos=2)
+
+
+class TestGuardarCsvs(unittest.TestCase):
+    def test_el_archivo_es_igual_al_de_to_csv(self):
+        tabla = pd.DataFrame({"a": range(7), "b": [i / 7 for i in range(7)]})
+        opciones = {"index": False, "float_format": "%.6f"}
+        with tempfile.TemporaryDirectory() as tmp:
+            carpeta = Path(tmp)
+            tabla.to_csv(carpeta / "esperado.csv", **opciones)
+            for procesos, minimo in ((1, 0), (2, 0), (2, 10**9)):
+                guardar_csvs(
+                    [(tabla, carpeta / f"x{i}.csv", opciones) for i in range(3)],
+                    procesos=procesos, filas_minimas=minimo,
+                )
+                esperado = (carpeta / "esperado.csv").read_bytes()
+                for i in range(3):
+                    self.assertEqual((carpeta / f"x{i}.csv").read_bytes(), esperado)
 
 
 class TestCargaParalela(unittest.TestCase):

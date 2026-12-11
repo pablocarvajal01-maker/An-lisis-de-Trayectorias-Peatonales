@@ -31,6 +31,7 @@ from scipy.optimize import curve_fit
 from models.experimento import Experimento
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+from pipeline.paralelo import guardar_csvs
 
 ARCHIVO_PARAMETROS = "modelado_parametros.csv"
 ARCHIVO_METRICAS = "modelado_metricas.csv"
@@ -673,10 +674,13 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
             if con_pred:
                 carpeta = salida / CARPETA_MODELADO
                 carpeta.mkdir(parents=True, exist_ok=True)
-                for exp in con_pred:
-                    exp.predicciones_modelado.to_csv(
+                # los CSV de predicciones son muy pesados: se escriben en procesos
+                guardar_csvs([
+                    (
+                        exp.predicciones_modelado,
                         carpeta / f"predicciones_{exp.nombre}.csv",
-                        index=False,
-                        float_format="%.6f",
+                        {"index": False, "float_format": "%.6f"},
                     )
+                    for exp in con_pred
+                ])
                 print(f"  {CARPETA_MODELADO}/: {len(con_pred)} archivos de predicciones/residuos exportados")
