@@ -16,7 +16,7 @@ class Experimento:
     observaciones: list[Observacion] = field(default_factory=list)
     trayectorias: list[Trayectoria] = field(default_factory=list)
     resultados_individuales: dict[int, dict[str, float]] = field(default_factory=dict)
-    resultados_colectivos: dict[str, float] = field(default_factory=dict)
+    resultados_colectivos: dict[str, any] = field(default_factory=dict)
     # fps que declara el archivo, None si no dice nada; ahi se usa el de --fps
     fps: float | None = None
     # tabla con una fila por (peaton, frame): id_peaton, frame, x, y, z, flag

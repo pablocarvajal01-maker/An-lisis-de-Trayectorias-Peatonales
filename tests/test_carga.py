@@ -41,40 +41,43 @@ class TestCargaExperimentos(unittest.TestCase):
     def test_carga_en_metros(self):
         self._escribir("a.txt", [CABECERA_M, "# comentario", "1\t100\t1.5\t2.5\t1.7\t0.1\t-1\t1"])
         (exp,), _ = self._cargar(self.dir / "a.txt")
-        o = exp.observaciones[0]
+        fila = exp.datos.iloc[0]
         self.assertEqual(exp.nombre, "a")
-        self.assertEqual((o.id_peaton, o.frame, o.flag), (1, 100, 1))
-        self.assertAlmostEqual(o.x, 1.5)
-        self.assertAlmostEqual(o.y, 2.5)
+        self.assertEqual((int(fila["id_peaton"]), int(fila["frame"]), int(fila["flag"])), (1, 100, 1))
+        self.assertAlmostEqual(float(fila["x"]), 1.5)
+        self.assertAlmostEqual(float(fila["y"]), 2.5)
+        self.assertEqual(exp.observaciones, [])
 
     def test_convierte_centimetros_a_metros(self):
         self._escribir("b.txt", [CABECERA_CM, "1\t100\t150.0\t250.0\t170.0\t0.1\t-1\t1"])
         (exp,), _ = self._cargar(self.dir / "b.txt")
-        o = exp.observaciones[0]
-        self.assertAlmostEqual(o.x, 1.5)
-        self.assertAlmostEqual(o.y, 2.5)
-        self.assertAlmostEqual(o.z, 1.7)
+        fila = exp.datos.iloc[0]
+        self.assertAlmostEqual(float(fila["x"]), 1.5)
+        self.assertAlmostEqual(float(fila["y"]), 2.5)
+        self.assertAlmostEqual(float(fila["z"]), 1.7)
 
     def test_id_peaton_sale_de_la_columna_1_no_de_id(self):
         self._escribir("c.txt", [CABECERA_M, "7\t1\t0\t0\t1.7\t0\t-1\t1", "8\t1\t1\t1\t1.7\t0\t-1\t1"])
         (exp,), _ = self._cargar(self.dir / "c.txt")
-        self.assertEqual([o.id_peaton for o in exp.observaciones], [7, 8])
+        self.assertEqual(exp.datos["id_peaton"].tolist(), [7, 8])
 
     def test_acepta_finales_de_linea_windows(self):
         self._escribir("d.txt", [CABECERA_M, "1\t1\t0.5\t0.5\t1.7\t0\t-1\t1"], fin="\r\n")
         (exp,), _ = self._cargar(self.dir / "d.txt")
-        self.assertEqual(len(exp.observaciones), 1)
+        self.assertEqual(len(exp.datos), 1)
 
-    def test_salta_lineas_malas_y_avisa(self):
+    def test_salta_lineas_malas_e_infinitos_y_avisa(self):
         self._escribir("e.txt", [
             CABECERA_M,
             "1\t1\t0.5\t0.5\t1.7\t0\t-1\t1",
             "esto no es una linea",
             "2\t2\tabc\t0.5\t1.7\t0\t-1\t1",
+            "3\t3\t0.5\t0.5\tinf\t0\t-1\t1",
         ])
         (exp,), salida = self._cargar(self.dir / "e.txt")
-        self.assertEqual(len(exp.observaciones), 1)
-        self.assertIn("2 líneas malformadas", salida)
+        self.assertEqual(len(exp.datos), 1)
+        self.assertEqual(exp.limpieza["lineas_malformadas"], 3)
+        self.assertIn("3 líneas malformadas", salida)
 
     def test_cabecera_con_columnas_raras_falla(self):
         self._escribir("f.txt", ["# <number> <frame> <x> [in m] <y> [in m]", "1\t1\t0\t0"])

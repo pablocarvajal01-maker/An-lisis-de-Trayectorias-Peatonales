@@ -104,9 +104,48 @@ class TestValidacion(unittest.TestCase):
         self.assertEqual(limpieza["frames_duplicados"], 1)
         self.assertEqual(limpieza["saltos_imposibles"], 0)
         self.assertEqual(limpieza["trayectorias_cortas"], 1)
+        self.assertEqual(limpieza["valores_no_finitos"], 0)
+        self.assertEqual(limpieza["observaciones_iniciales"], 9)
+        self.assertEqual(limpieza["observaciones_finales"], 5)
+        self.assertEqual(limpieza["peatones_iniciales"], 2)
+        self.assertEqual(limpieza["peatones_finales"], 1)
+
+    def test_detecta_huecos_temporales_sin_eliminarlos(self):
+        # salto de frame 0 -> 4 (3 faltantes) y 4 -> 7 (2 faltantes) = 2 huecos, 5 frames faltantes
+        obs = [
+            Observacion(1, 0, 0.0, 0.0, 1.7),
+            Observacion(1, 4, 0.0, 0.25, 1.7),
+            Observacion(1, 7, 0.0, 0.45, 1.7),
+        ]
+        exp = validar_experimento(obs)
+        self.assertEqual(len(exp.datos), 3)
+        self.assertEqual(exp.limpieza["huecos_temporales"], 2)
+        self.assertEqual(exp.limpieza["frames_faltantes_total"], 5)
+
+    def test_filtra_valores_no_finitos_en_z(self):
+        obs = camina(1, n=4) + [Observacion(1, 4, 0.0, 0.25, float("inf"))]
+        exp = validar_experimento(obs)
+        self.assertEqual(len(exp.datos), 4)
+        self.assertEqual(exp.limpieza["valores_no_finitos"], 1)
+
+    def test_reporta_observaciones_fuera_de_paredes_nominales(self):
+        # x = 2.8 está dentro de x_max_abs (3.5) pero fuera de las paredes del corredor ([-2.5, 2.5])
+        obs = [Observacion(1, f, 2.8, f * 0.0625, 1.7) for f in range(3)]
+        exp = validar_experimento(obs)
+        self.assertEqual(len(exp.datos), 3)
+        self.assertEqual(exp.limpieza["fuera_paredes_corredor"], 3)
+
+    def test_rechaza_fps_invalido_en_experimento(self):
+        with self.assertRaises(ValueError):
+            validar_experimento(camina(1, n=3), fps=0.0)
+        with self.assertRaises(ValueError):
+            validar_experimento(camina(1, n=3), fps=-16.0)
 
     def test_tabla_vacia_no_se_cae(self):
-        self.assertTrue(validar([]).empty)
+        exp = validar_experimento([])
+        self.assertTrue(exp.datos.empty)
+        self.assertEqual(exp.limpieza["observaciones_iniciales"], 0)
+        self.assertEqual(exp.limpieza["huecos_temporales"], 0)
 
 
 if __name__ == "__main__":

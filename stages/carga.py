@@ -1,5 +1,6 @@
 """Etapa de carga de varios experimentos a DataFrames de pandas."""
 
+import math
 import re
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from models.experimento import Experimento
-from models.observacion import COLUMNAS_OBSERVACION, TIPOS_OBSERVACION, a_observaciones
+from models.observacion import COLUMNAS_OBSERVACION, TIPOS_OBSERVACION
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
 
@@ -27,7 +28,7 @@ COLUMNAS_SIMPLES = ("id", "frame", "x", "y", "z")
 # se pasa al marco de los otros, ancho en x centrado en 0 y largo en y
 ANCHO_CORREDOR = 5.0
 _CABECERA_SIMPLE = re.compile(r"#\s*PersID\s+Frame\s+X\s+Y\s+Z", re.IGNORECASE)
-_FRAMERATE = re.compile(r"#\s*framerate\s*:\s*([0-9.]+)", re.IGNORECASE)
+_FRAMERATE = re.compile(r"#\s*framerate\s*:\s*([^\s]+)", re.IGNORECASE)
 
 
 class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
@@ -62,6 +63,7 @@ class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
         cabecera = self._lineas_de_cabecera(ruta)
         simple = any(_CABECERA_SIMPLE.match(linea) for linea in cabecera)
         escalas = {"x": 1.0, "y": 1.0, "z": 1.0} if simple else self._leer_escalas(ruta, cabecera)
+        fps = self._leer_framerate(cabecera, ruta)
         datos, descartadas = self._leer_tabla(ruta, escalas, simple)
         if descartadas:
             # no llegamos y las botamos, avisamos cuántas fueron
@@ -69,9 +71,7 @@ class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
         return Experimento(
             nombre=ruta.stem,
             datos=datos,
-            # mientras las otras etapas sigan usando la lista, se arma desde la tabla
-            observaciones=a_observaciones(datos),
-            fps=self._leer_framerate(cabecera),
+            fps=fps,
             limpieza={"lineas_malformadas": descartadas},
         )
 
@@ -106,12 +106,20 @@ class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
         return escalas
 
     @staticmethod
-    def _leer_framerate(cabecera: list[str]) -> float | None:
+    def _leer_framerate(cabecera: list[str], ruta: Path | None = None) -> float | None:
         """fps que declara el archivo en la cabecera, None si no dice"""
+        origen = f"{ruta.name}: " if ruta is not None else ""
         for linea in cabecera:
             encontrado = _FRAMERATE.match(linea)
             if encontrado:
-                return float(encontrado.group(1))
+                bruto = encontrado.group(1)
+                try:
+                    fps = float(bruto)
+                except ValueError as error:
+                    raise ValueError(f"{origen}framerate inválido en cabecera: {bruto!r}") from error
+                if not math.isfinite(fps) or fps <= 0:
+                    raise ValueError(f"{origen}el framerate en cabecera debe ser finito y positivo, llegó: {fps!r}")
+                return fps
         return None
 
     @staticmethod
@@ -137,9 +145,12 @@ class CargaExperimentos(EtapaPipeline[None, list[Experimento]]):
                 numeros[columna] = pd.to_numeric(numeros[columna], errors="coerce")
         usadas = ["id", "frame", "x", "y", "z"] if simple else ["number", "frame", "x", "y", "z", "flag"]
         enteras = ["id", "frame"] if simple else ["number", "frame", "flag"]
-        validas = numeros[usadas].notna().all(axis=1)
+        # rechaza tanto NaN como inf/-inf para evitar errores numericos silenciosos
+        validas = np.isfinite(numeros[usadas].to_numpy(dtype=float)).all(axis=1)
         # id, frame y flag tienen que ser enteros, un "1.5" en el frame es basura
-        validas &= (numeros[enteras].fillna(0) % 1 == 0).all(axis=1)
+        enteras_vals = numeros[enteras].to_numpy(dtype=float)
+        enteras_finitas = np.where(np.isfinite(enteras_vals), enteras_vals, 0.0)
+        validas &= np.all(enteras_finitas % 1 == 0, axis=1)
         numeros = numeros[validas]
 
         if simple:
