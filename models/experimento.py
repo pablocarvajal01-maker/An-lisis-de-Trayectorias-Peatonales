@@ -22,7 +22,7 @@ class Experimento:
     fps: float | None = None
     # tabla con una fila por (peaton, frame): id_peaton, frame, x, y, z, flag
     datos: pd.DataFrame = field(default_factory=tabla_vacia)
-    # cuantas filas saco cada regla de limpieza, pa dejar documentadas las decisiones
+    # cuantas filas saco cada regla de limpieza, pa dejar documentadas las decisiones ;p
     limpieza: dict[str, int] = field(default_factory=dict)
     # una fila por tramo (dx, dy, d, dt, v, t_v, a_t, suavizados); la llena AnalisisCinematico
     cinematica: pd.DataFrame | None = None
@@ -30,6 +30,10 @@ class Experimento:
     cinematica_peaton: pd.DataFrame | None = None
     # estadistica descriptiva e IQR por unidad de analisis; la llena AnalisisEstadistico
     estadistica_velocidades: pd.DataFrame | None = None
+    # una fila por peaton con los indicadores de individual.csv; la llena AnalisisIndividual
+    individual: pd.DataFrame | None = None
+    # una fila por detencion (id_peaton, frame_ini, frame_fin, duracion); la llena AnalisisIndividual
+    detenciones: pd.DataFrame | None = None
 
     def fps_efectivo(self, fps_por_defecto: float) -> float:
         """fps propio del experimento si lo trae, si no el que viene por defecto"""
