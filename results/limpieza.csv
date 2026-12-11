@@ -1,0 +1,10 @@
+experimento,lineas_malformadas,observaciones_iniciales,peatones_iniciales,valores_no_finitos,fuera_de_rango,frames_invalidos,frames_duplicados,saltos_imposibles,trayectorias_cortas,observaciones_finales,peatones_finales,huecos_temporales,frames_faltantes_total,fuera_paredes_corredor
+uni_corr_500_01,0,31281,149,0,39,0,0,125,0,31117,149,12,12,0
+uni_corr_500_02,0,165585,760,0,0,0,0,0,0,165585,760,0,0,0
+uni_corr_500_03,0,193907,915,0,0,0,0,4,0,193903,915,3,4,0
+uni_corr_500_04,0,264101,908,0,0,0,0,10,0,264091,908,4,10,26
+uni_corr_500_05,0,271999,932,0,0,0,0,216,0,271783,932,26,188,649
+uni_corr_500_06,0,331470,951,0,0,0,0,11,0,331459,951,3,10,3
+uni_corr_500_07,0,386509,935,0,0,0,0,4,0,386505,935,4,4,0
+uni_corr_500_08,0,433884,917,0,1,0,0,11,0,433872,917,7,11,0
+uni_corr_500_09,0,572506,439,0,197,0,0,5,0,572304,439,5,5,387
