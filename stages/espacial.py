@@ -1,26 +1,24 @@
-"""metricas locales por zona del corredor
+"""Métricas locales por zona del corredor calculadas con Pandas y NumPy.
 
-se corta el corredor en tramos y para cada tramo se mide:
-  - cuantos peatones lo cruzan completo
-  - su velocidad media de avance dentro del tramo rn m/s
-  - cuanto tardan en cruzarlo en s
+Divide el corredor en tramos y para cada tramo mide:
+  - cuántos peatones lo cruzan completo
+  - su velocidad media de avance dentro del tramo en m/s
+  - cuánto tardan en cruzarlo en s
 
-si una zona tiene velocidad menor que las demas, ahi hay un
-posible cuello de botella
+Si una zona tiene velocidad menor que las demás, ahí hay un posible cuello de botella.
 """
 
-
 import numpy as np
+import pandas as pd
 
-from models.corredor import Corredor, Zona, sentido_de_avance
+from models.corredor import Corredor, Zona
 from models.experimento import Experimento
-from models.trayectoria import Trayectoria
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
 
 
 class AnalisisEspacial(EtapaPipeline[list[Experimento], list[Experimento]]):
-    """divide el corredor en zonas y calcula metricas locales en cada una"""
+    """Divide el corredor en zonas y calcula métricas locales en cada una."""
 
     def __init__(
         self,
@@ -35,14 +33,19 @@ class AnalisisEspacial(EtapaPipeline[list[Experimento], list[Experimento]]):
         experimentos: list[Experimento],
         contexto: ContextoPipeline,
     ) -> list[Experimento]:
-        """calcula las metricas por zona de cada experimento"""
+        """Calcula las métricas por zona de cada experimento."""
         for exp in experimentos:
-            # cada archivo puede traer su fps, si no se usa el del contexto
             fps = exp.fps_efectivo(contexto.fps)
-            # el sentido cambia entre experimentos, asi que se detecta en cada uno
-            sentido = sentido_de_avance(exp.trayectorias)
+            datos = exp.tabla_datos()
+            sentido = self._sentido_de_avance(datos)
             zonas = self.corredor.dividir_en_zonas(self.num_zonas, sentido)
-            resultados = [self._analizar_zona(zona, exp.trayectorias, fps) for zona in zonas]
+            rango_y = (
+                datos.groupby("id_peaton", sort=False)["y"].agg(y_min="min", y_max="max")
+                if not datos.empty
+                else pd.DataFrame(columns=["y_min", "y_max"])
+            )
+            resultados = [self._analizar_zona(zona, datos, rango_y, fps) for zona in zonas]
+            exp.zonas = pd.DataFrame(resultados)
             exp.resultados_colectivos["sentido_avance"] = sentido
             exp.resultados_colectivos["zonas"] = resultados
 
@@ -56,60 +59,82 @@ class AnalisisEspacial(EtapaPipeline[list[Experimento], list[Experimento]]):
                 )
         return experimentos
 
+    @staticmethod
+    def _sentido_de_avance(datos: pd.DataFrame) -> int:
+        """+1 si la mayoría avanza hacia y positivo, -1 si hacia y negativo."""
+        if datos.empty:
+            return 1
+        extremos = datos.groupby("id_peaton", sort=False)["y"].agg(y_ini="first", y_fin="last")
+        suben = int((extremos["y_fin"] > extremos["y_ini"]).sum())
+        return 1 if suben >= len(extremos) / 2 else -1
+
+    @staticmethod
     def _analizar_zona(
-        self,
         zona: Zona,
-        trayectorias: list[Trayectoria],
+        datos: pd.DataFrame,
+        rango_y: pd.DataFrame,
         fps: float,
     ) -> dict[str, float]:
-        """junta los cruces de todos los peatones por una zona y los resume"""
-        # filter: solo los que atraviesan la zona completa
-        que_cruzan = filter(zona.es_cruzada_por, trayectorias)
-        # map: cada cruce -> (tiempo, velocidad), none si no alcanzo a medirse
-        cruces = [c for c in map(lambda t: self._medir_cruce(zona, t, fps), que_cruzan) if c]
+        """Resume los cruces completos de todos los peatones por una zona usando Pandas/NumPy."""
+        if datos.empty or rango_y.empty:
+            return AnalisisEspacial._zona_vacia(zona)
 
-        if not cruces:
-            # nadie cruzo la zona: se devuelven ceros para no dividir por cero
-            return {
-                "zona": zona.numero, "y_entrada": zona.y_entrada, "y_salida": zona.y_salida,
-                "peatones": 0, "velocidad_media": 0.0, "velocidad_desviacion": 0.0,
-                "tiempo_medio_cruce": 0.0, "tiempo_mediano_cruce": 0.0,
-            }
+        ids_cruzan = rango_y.index[
+            (rango_y["y_min"] <= zona.y_bajo) & (rango_y["y_max"] >= zona.y_alto)
+        ]
+        if len(ids_cruzan) == 0:
+            return AnalisisEspacial._zona_vacia(zona)
 
-        tiempos = np.array([tiempo for tiempo, _ in cruces])
-        velocidades = np.array([velocidad for _, velocidad in cruces])
+        en_zona = datos[
+            datos["id_peaton"].isin(ids_cruzan)
+            & (datos["y"] >= zona.y_bajo)
+            & (datos["y"] < zona.y_alto)
+        ]
+        if en_zona.empty:
+            return AnalisisEspacial._zona_vacia(zona)
+
+        resumen = en_zona.groupby("id_peaton", sort=False).agg(
+            n=("frame", "size"),
+            frame_ini=("frame", "first"),
+            frame_fin=("frame", "last"),
+            y_ini=("y", "first"),
+            y_fin=("y", "last"),
+        )
+        resumen = resumen[resumen["n"] >= 2]
+        if resumen.empty:
+            return AnalisisEspacial._zona_vacia(zona)
+
+        tiempos = (resumen["frame_fin"] - resumen["frame_ini"]).to_numpy(dtype=float) / fps
+        validos = tiempos > 0.0
+        if not validos.any():
+            return AnalisisEspacial._zona_vacia(zona)
+
+        tiempos = tiempos[validos]
+        # velocidad en la dirección de avance (eje y), consistente con el Lab 1
+        avances = np.abs((resumen["y_fin"] - resumen["y_ini"]).to_numpy(dtype=float)[validos])
+        velocidades = avances / tiempos
+
         return {
             "zona": zona.numero,
             "y_entrada": zona.y_entrada,
             "y_salida": zona.y_salida,
-            "peatones": len(cruces),
+            "peatones": int(len(tiempos)),
             "velocidad_media": float(np.mean(velocidades)),
-            "velocidad_desviacion": float(np.std(velocidades)),
+            # ddof=0 para mantener consistencia exacta con la implementación del Lab 1
+            "velocidad_desviacion": float(np.std(velocidades, ddof=0)),
             "tiempo_medio_cruce": float(np.mean(tiempos)),
-            # la mediana no se deja arrastrar por los pocos que quedan atrapados
-            # mucho rato en un taco (en el exp. 09 la media sube mucho por ellos)
             "tiempo_mediano_cruce": float(np.median(tiempos)),
         }
 
     @staticmethod
-    def _medir_cruce(
-        zona: Zona,
-        trayectoria: Trayectoria,
-        fps: float,
-    ) -> tuple[float, float] | None:
-        """tiempo [s] y velocidad media de avance [m/s] de un peaton en la zona"""
-        dentro = [obs for obs in trayectoria.observaciones if zona.contiene(obs)]
-        if len(dentro) < 2:
-            return None
-        # se reutiliza trayectoria con solo el pedazo dentro de la zona, asi el
-        # tiempo se calcula con el mismo codigo del analisis individual
-        tramo = Trayectoria(trayectoria.id_peaton, dentro)
-        tiempo = tramo.calcular_tiempo_total(fps)
-        if tiempo <= 0:
-            return None
-        # velocidad en la direccion de avance: cuanto avanzo en y partido en tiempo
-        # no se usa la distancia recorrida por el ruido del tracking 
-        # la cabeza le "tiembla" unos mm por frame enveces y eso
-        # suma metros falsos y la velocidad saldria inflada;p
-        avance = abs(dentro[-1].y - dentro[0].y)
-        return tiempo, avance / tiempo
+    def _zona_vacia(zona: Zona) -> dict[str, float]:
+        return {
+            "zona": zona.numero,
+            "y_entrada": zona.y_entrada,
+            "y_salida": zona.y_salida,
+            "peatones": 0,
+            "velocidad_media": 0.0,
+            "velocidad_desviacion": 0.0,
+            "tiempo_medio_cruce": 0.0,
+            "tiempo_mediano_cruce": 0.0,
+        }
