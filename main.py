@@ -19,6 +19,7 @@ from pipeline.contexto import (
 )
 from pipeline.pipeline import Pipeline
 from stages import (
+    AnalisisCinematico,
     AnalisisEspacial,
     AnalisisIndividual,
     CargaExperimentos,
@@ -113,6 +114,7 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         CargaExperimentos(),
         ValidacionExperimentos(),
         PreparacionTrayectorias(),
+        AnalisisCinematico(),
         AnalisisIndividual(),
         AnalisisEspacial(),
         ComparacionExperimentos(),
