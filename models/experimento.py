@@ -39,6 +39,10 @@ class Experimento:
     # series temporales de densidad/q=rho*v y flujo por cruces; las llena ComparacionExperimentos
     serie_densidad: pd.DataFrame | None = None
     serie_flujo: pd.DataFrame | None = None
+    # pares (s_mean, v) con K vecinos mas cercanos por frame; la llena AnalisisEspaciamiento
+    espaciamiento: pd.DataFrame | None = None
+    # observados, predicciones y residuos del modelado; la llena ModeladoVelocidadEspaciamiento
+    predicciones_modelado: pd.DataFrame | None = None
 
     def fps_efectivo(self, fps_por_defecto: float) -> float:
         """fps propio del experimento si lo trae, si no el que viene por defecto"""
