@@ -10,11 +10,11 @@ experimento.cinematica: una fila por tramo (par de observaciones consecutivas de
   dt          intervalo, dt_i = (frame_{i+1} - frame_i) / fps [s]
   v           rapidez del tramo, v_i = d_i / dt_i [m/s]
   t_v         instante asociado a v_i: el punto medio del tramo [s]
-  
+
   a_t         variacion de la rapidez, (v_{i+1} - v_i) / (t_v_{i+1} - t_v_i) [m/s2]
               (aceleracion tangencial aproximada, no la aceleracion vectorial completa;
               queda en la fila i y es NaN en el ultimo tramo de cada peaton)
-
+              
   v_suav_k{k} media movil hacia atras de k tramos, 1/k * sum_{j=0}^{k-1} v_{i-j};
               NaN mientras el peaton no junta k tramos, asi nunca mezcla peatones
 
@@ -37,6 +37,23 @@ COLUMNAS_PEATON = [
     "id_peaton", "n_tramos", "distancia_total", "tiempo_total",
     "velocidad_media", "velocidad_maxima", "velocidad_mediana",
 ]
+
+
+def rapidez_por_tramo(datos: pd.DataFrame, fps: float) -> np.ndarray:
+    """Solo v_i de cada tramo, en el orden de la tabla (peaton y frame)
+
+    Es la misma operacion que Trayectoria.velocidades_tramos del Lab 1, sin nada extra;
+    la usa el benchmark pa comparar bucle contra vectorizado en igualdad de condiciones
+    """
+    ids = datos["id_peaton"].to_numpy()
+    mismo_peaton = ids[1:] == ids[:-1]
+    frames = datos["frame"].to_numpy()
+    x = datos["x"].to_numpy(dtype=float)
+    y = datos["y"].to_numpy(dtype=float)
+    dx = np.diff(x)[mismo_peaton]
+    dy = np.diff(y)[mismo_peaton]
+    dt = np.diff(frames)[mismo_peaton] / fps
+    return np.hypot(dx, dy) / dt
 
 
 class AnalisisCinematico(EtapaPipeline[list[Experimento], list[Experimento]]):
@@ -121,7 +138,7 @@ class AnalisisCinematico(EtapaPipeline[list[Experimento], list[Experimento]]):
         """Agrega v_suav_k{k} por cada ventana, sin mezclar peatones.
 
         Media movil con sumas acumuladas: suma de la ventana = S[i] - S[i-k]. Se usa la
-        posicion de cada tramo dentro de su peaton (cumcount) pa dejar NaN donde la
+        posicion de cada tramo dentro de su peaton (cumcount jeje) pa dejar NaN donde la
         ventana se saldria del peaton.
         """
         if tramos.empty:
@@ -141,7 +158,6 @@ class AnalisisCinematico(EtapaPipeline[list[Experimento], list[Experimento]]):
 
     @staticmethod
     def resumir_por_peaton(tramos: pd.DataFrame) -> pd.DataFrame:
-        """Indicadores por peaton con groupby; mismas definiciones que Trayectoria del Lab 1."""
         if tramos.empty:
             return pd.DataFrame({c: pd.Series(dtype="float64") for c in COLUMNAS_PEATON})
         grupos = tramos.groupby("id_peaton", sort=True)

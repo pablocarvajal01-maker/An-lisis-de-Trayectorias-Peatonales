@@ -4,6 +4,7 @@ from .colectivo import ComparacionExperimentos
 from .espacial import AnalisisEspacial
 from .exportacion import ExportacionResultados
 from .individual import AnalisisIndividual
+from .benchmark import BenchmarkVectorizacion
 from .carga import CargaExperimentos
 from .cinematica import AnalisisCinematico
 from .preparacion import PreparacionTrayectorias
@@ -13,6 +14,7 @@ __all__ = [
     "AnalisisCinematico",
     "AnalisisEspacial",
     "AnalisisIndividual",
+    "BenchmarkVectorizacion",
     "CargaExperimentos",
     "ComparacionExperimentos",
     "ExportacionResultados",
