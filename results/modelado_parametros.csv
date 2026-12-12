@@ -1,4 +1,9 @@
 alcance,estrategia_validacion,modelo,convergio,parametro,valor,error_estandar,ic95_inferior,ic95_superior,incertidumbre_valida,nota_incertidumbre
+global,experimentos,lineal,True,a,0.048828,0.001451,0.045985,0.051671,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,lineal,True,b,0.587342,0.001366,0.584665,0.590019,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,v0,1.627353,0.006332,1.614941,1.639764,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,T,0.648197,0.002920,0.642474,0.653920,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,ell,0.444586,0.001752,0.441152,0.448020,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,lineal,True,a,-0.324101,0.000897,-0.325859,-0.322342,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,lineal,True,b,0.894204,0.000897,0.892446,0.895963,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,weidmann,True,v0,1.752043,0.004440,1.743340,1.760746,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
@@ -6,9 +11,9 @@ global,bloques_temporales,weidmann,True,T,0.578799,0.001136,0.576572,0.581025,Tr
 global,bloques_temporales,weidmann,True,ell,0.554890,0.000490,0.553929,0.555851,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_01,bloques_temporales,lineal,True,a,1.605094,0.036431,1.533689,1.676500,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_01,bloques_temporales,lineal,True,b,-0.050732,0.014080,-0.078328,-0.023136,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
-uni_corr_500_01,bloques_temporales,weidmann,True,v0,1.475515,0.005852,,,False,Matriz de covarianza mal condicionada; IC95% no confiable.
-uni_corr_500_01,bloques_temporales,weidmann,True,T,0.050000,178851.832509,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
-uni_corr_500_01,bloques_temporales,weidmann,True,ell,0.050000,4913369.544597,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
+uni_corr_500_01,bloques_temporales,weidmann,True,v0,1.475515,0.005855,,,False,Matriz de covarianza mal condicionada; IC95% no confiable.
+uni_corr_500_01,bloques_temporales,weidmann,True,T,0.050000,202356.751975,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
+uni_corr_500_01,bloques_temporales,weidmann,True,ell,0.050000,5461444.810419,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
 uni_corr_500_02,bloques_temporales,lineal,True,a,1.017061,0.004041,1.009141,1.024980,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_02,bloques_temporales,lineal,True,b,0.118806,0.002515,0.113878,0.123735,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_02,bloques_temporales,weidmann,True,v0,1.259701,0.002937,1.253944,1.265459,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
@@ -24,7 +29,7 @@ uni_corr_500_04,bloques_temporales,lineal,True,b,0.668854,0.005113,0.658834,0.67
 uni_corr_500_04,bloques_temporales,weidmann,True,v0,4.000000,0.682669,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
 uni_corr_500_04,bloques_temporales,weidmann,True,T,1.194952,0.051849,1.093328,1.296576,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_04,bloques_temporales,weidmann,True,ell,0.059413,0.023859,0.012649,0.106176,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
-uni_corr_500_05,bloques_temporales,lineal,True,a,0.037841,0.005193,0.027663,0.048020,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+uni_corr_500_05,bloques_temporales,lineal,True,a,0.037842,0.005193,0.027663,0.048020,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_05,bloques_temporales,lineal,True,b,0.661977,0.005288,0.651613,0.672340,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 uni_corr_500_05,bloques_temporales,weidmann,True,v0,4.000000,0.823866,,,False,Parámetro en límite (bound); IC95% asintótico no válido.
 uni_corr_500_05,bloques_temporales,weidmann,True,T,1.228601,0.059093,1.112778,1.344423,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).

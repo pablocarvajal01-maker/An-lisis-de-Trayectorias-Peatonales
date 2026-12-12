@@ -1,4 +1,10 @@
 alcance,estrategia_validacion,modelo,conjunto,n,mse,rmse,r2,r2_valido,residuo_medio,residuo_std,residuo_max_abs
+global,experimentos,lineal,train,604597,0.120287,0.346824,0.234230,True,-0.000000,0.346825,4.261272
+global,experimentos,lineal,test,815587,0.101274,0.318236,0.357809,True,-0.008419,0.318125,4.432325
+global,experimentos,lineal,aparte,479347,0.161623,0.402023,-2.405198,True,-0.344314,0.207535,4.194682
+global,experimentos,weidmann,train,604597,0.114835,0.338873,0.268937,True,0.000000,0.338874,4.397402
+global,experimentos,weidmann,test,815587,0.094430,0.307295,0.401209,True,-0.012129,0.307056,4.501965
+global,experimentos,weidmann,aparte,479347,0.128775,0.358853,-1.713139,True,-0.274866,0.230703,4.373879
 global,bloques_temporales,lineal,train,1600467,0.112166,0.334911,0.382986,True,-0.000000,0.334911,4.569271
 global,bloques_temporales,lineal,test,288624,0.099907,0.316081,0.153990,True,-0.089598,0.303117,4.472907
 global,bloques_temporales,weidmann,train,1600467,0.106119,0.325759,0.416250,True,0.000000,0.325759,4.599325
@@ -19,11 +25,11 @@ uni_corr_500_04,bloques_temporales,lineal,train,147676,0.110115,0.331836,0.10385
 uni_corr_500_04,bloques_temporales,lineal,test,26383,0.115827,0.340334,-0.954426,True,-0.203127,0.273074,2.804757
 uni_corr_500_04,bloques_temporales,weidmann,train,147676,0.110125,0.331850,0.103779,True,0.000004,0.331852,3.930845
 uni_corr_500_04,bloques_temporales,weidmann,test,26383,0.114454,0.338311,-0.931253,True,-0.202417,0.271080,2.802901
-uni_corr_500_05,bloques_temporales,lineal,train,156490,0.102623,0.320348,0.091038,True,0.000000,0.320349,3.870971
+uni_corr_500_05,bloques_temporales,lineal,train,156490,0.102623,0.320348,0.091038,True,-0.000000,0.320349,3.870971
 uni_corr_500_05,bloques_temporales,lineal,test,26025,0.095172,0.308499,-0.563261,True,-0.151136,0.268947,4.223027
 uni_corr_500_05,bloques_temporales,weidmann,train,156490,0.102642,0.320378,0.090869,True,0.000004,0.320379,3.870051
 uni_corr_500_05,bloques_temporales,weidmann,test,26025,0.094825,0.307937,-0.557569,True,-0.150950,0.268406,4.232325
-uni_corr_500_06,bloques_temporales,lineal,train,175859,0.090059,0.300099,0.110315,True,-0.000000,0.300100,4.233787
+uni_corr_500_06,bloques_temporales,lineal,train,175859,0.090059,0.300099,0.110315,True,0.000000,0.300100,4.233787
 uni_corr_500_06,bloques_temporales,lineal,test,31876,0.076947,0.277393,-0.511178,True,-0.122819,0.248725,1.902661
 uni_corr_500_06,bloques_temporales,weidmann,train,175859,0.090138,0.300230,0.109539,True,0.000015,0.300231,4.231793
 uni_corr_500_06,bloques_temporales,weidmann,test,31876,0.076872,0.277258,-0.509711,True,-0.123209,0.248382,1.902016
@@ -31,7 +37,7 @@ uni_corr_500_07,bloques_temporales,lineal,train,242657,0.066030,0.256964,0.10654
 uni_corr_500_07,bloques_temporales,lineal,test,35431,0.061815,0.248627,-0.533611,True,-0.096664,0.229069,2.966494
 uni_corr_500_07,bloques_temporales,weidmann,train,242657,0.066073,0.257046,0.105966,True,0.000006,0.257047,3.291438
 uni_corr_500_07,bloques_temporales,weidmann,test,35431,0.060857,0.246692,-0.509835,True,-0.096024,0.227239,2.998341
-uni_corr_500_08,bloques_temporales,lineal,train,258611,0.084067,0.289943,0.163481,True,-0.000000,0.289943,4.577584
+uni_corr_500_08,bloques_temporales,lineal,train,258611,0.084067,0.289943,0.163481,True,0.000000,0.289943,4.577584
 uni_corr_500_08,bloques_temporales,lineal,test,40835,0.072923,0.270042,-0.330047,True,-0.024408,0.268940,4.170018
 uni_corr_500_08,bloques_temporales,weidmann,train,258611,0.083486,0.288939,0.169262,True,0.000000,0.288940,4.568915
 uni_corr_500_08,bloques_temporales,weidmann,test,40835,0.062560,0.250120,-0.141042,True,-0.019070,0.249395,4.146927
