@@ -1,12 +1,16 @@
-"""Métricas locales por zona del corredor calculadas con Pandas y NumPy.
+"""Métricas locales por zona del corredor y grilla espacial calculadas con Pandas y NumPy.
 
 Divide el corredor en tramos y para cada tramo mide:
   - cuántos peatones lo cruzan completo
   - su velocidad media de avance dentro del tramo en m/s
   - cuánto tardan en cruzarlo en s
 
-Si una zona tiene velocidad menor que las demás, ahí hay un posible cuello de botella.
+También ofrece `calcular_grilla_ocupacion` (agregación 2D con NumPy) para distinguir
+frecuencia acumulada de observaciones, densidad media temporal y densidad instantánea
+en el frame de máxima ocupación.
 """
+
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -15,6 +19,103 @@ from models.corredor import Corredor, Zona
 from models.experimento import Experimento
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+
+
+@dataclass(frozen=True)
+class GrillaOcupacion:
+    """Resultado de la agregación espacial 2D con NumPy sobre el corredor."""
+
+    x_bordes: np.ndarray
+    y_bordes: np.ndarray
+    resolucion: float
+    n_frames: int
+    frame_pico: int
+    n_peatones_pico: int
+    frecuencia: np.ndarray
+    densidad_media: np.ndarray
+    densidad_instantanea_pico: np.ndarray
+
+    def a_dataframe(self, experimento: str) -> pd.DataFrame:
+        """Convierte las celdas ocupadas (frecuencia > 0) a un DataFrame exportable."""
+        x_centros = (self.x_bordes[:-1] + self.x_bordes[1:]) / 2.0
+        y_centros = (self.y_bordes[:-1] + self.y_bordes[1:]) / 2.0
+        ix, iy = np.nonzero(self.frecuencia > 0)
+        if len(ix) == 0:
+            return pd.DataFrame(columns=[
+                "experimento", "x_centro", "y_centro", "resolucion_m",
+                "frecuencia_acumulada", "densidad_media_temporal",
+                "densidad_instantanea_pico", "frame_pico",
+            ])
+        return pd.DataFrame({
+            "experimento": experimento,
+            "x_centro": x_centros[ix],
+            "y_centro": y_centros[iy],
+            "resolucion_m": float(self.resolucion),
+            "frecuencia_acumulada": self.frecuencia[ix, iy].astype(int),
+            "densidad_media_temporal": self.densidad_media[ix, iy].astype(float),
+            "densidad_instantanea_pico": self.densidad_instantanea_pico[ix, iy].astype(float),
+            "frame_pico": int(self.frame_pico),
+        })
+
+
+def calcular_grilla_ocupacion(
+    datos: pd.DataFrame,
+    corredor: Corredor,
+    resolucion: float,
+) -> GrillaOcupacion:
+    """Agrega observaciones en una cuadrícula 2D con NumPy (`np.histogram2d`).
+
+    Distingue explícitamente:
+      - frecuencia: cantidad acumulada de observaciones registradas en cada celda [obs/celda]
+      - densidad_media: frecuencia / (n_frames * area_celda) [p/m²]
+      - densidad_instantanea_pico: densidad en el frame con mayor cantidad de peatones [p/m²]
+    """
+    res = float(resolucion)
+    x_bordes = np.arange(np.floor((corredor.x_min - 0.5) / res), np.ceil((corredor.x_max + 0.5) / res) + 1) * res
+    y_bordes = np.arange(np.floor((corredor.y_min - 2.0) / res), np.ceil((corredor.y_max + 2.0) / res) + 1) * res
+    forma = (len(x_bordes) - 1, len(y_bordes) - 1)
+    if datos.empty:
+        ceros = np.zeros(forma, dtype=float)
+        return GrillaOcupacion(
+            x_bordes=x_bordes,
+            y_bordes=y_bordes,
+            resolucion=res,
+            n_frames=0,
+            frame_pico=0,
+            n_peatones_pico=0,
+            frecuencia=ceros,
+            densidad_media=ceros.copy(),
+            densidad_instantanea_pico=ceros.copy(),
+        )
+
+    xs = datos["x"].to_numpy(dtype=float)
+    ys = datos["y"].to_numpy(dtype=float)
+    frames = datos["frame"].to_numpy()
+    n_frames = max(1, int(frames.max() - frames.min() + 1))
+    area_celda = res * res
+
+    frecuencia, _, _ = np.histogram2d(xs, ys, bins=[x_bordes, y_bordes])
+    densidad_media = frecuencia / (n_frames * area_celda)
+
+    frames_unicos, conteos = np.unique(frames, return_counts=True)
+    idx_pico = int(np.argmax(conteos))
+    frame_pico = int(frames_unicos[idx_pico])
+    n_peatones_pico = int(conteos[idx_pico])
+    en_pico = frames == frame_pico
+    cuentas_pico, _, _ = np.histogram2d(xs[en_pico], ys[en_pico], bins=[x_bordes, y_bordes])
+    densidad_instantanea_pico = cuentas_pico / area_celda
+
+    return GrillaOcupacion(
+        x_bordes=x_bordes,
+        y_bordes=y_bordes,
+        resolucion=res,
+        n_frames=n_frames,
+        frame_pico=frame_pico,
+        n_peatones_pico=n_peatones_pico,
+        frecuencia=frecuencia,
+        densidad_media=densidad_media,
+        densidad_instantanea_pico=densidad_instantanea_pico,
+    )
 
 
 class AnalisisEspacial(EtapaPipeline[list[Experimento], list[Experimento]]):

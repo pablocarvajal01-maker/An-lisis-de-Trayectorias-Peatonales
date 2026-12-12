@@ -39,6 +39,7 @@ from models.experimento import Experimento  # noqa: E402
 from models.resultado_analisis import ResultadoAnalisis  # noqa: E402
 from pipeline.contexto import ContextoPipeline  # noqa: E402
 from pipeline.etapa import EtapaPipeline  # noqa: E402
+from stages.espacial import calcular_grilla_ocupacion  # noqa: E402
 
 CARPETA_FIGURAS = "figuras"
 DPI = 200
@@ -88,9 +89,9 @@ def _leyenda(eje, **opciones) -> None:
         eje.legend(**opciones)
 
 
-def _guardar(fig, ruta: Path, ajustar: bool = True) -> None:
+def _guardar(fig, ruta: Path, ajustar: bool = True, rect: tuple[float, float, float, float] | None = None) -> None:
     if ajustar:
-        fig.tight_layout()
+        fig.tight_layout(rect=rect) if rect is not None else fig.tight_layout()
     fig.savefig(ruta, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
 
@@ -233,7 +234,8 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             ],
             fontsize=7, loc="lower left", framealpha=0.9,
         )
-        _guardar(fig, ruta)
+        fig.suptitle("Trayectorias espaciales de peatones en el corredor", fontsize=11)
+        _guardar(fig, ruta, rect=(0, 0, 1, 0.96))
         return True
 
     # 2. histograma
@@ -257,7 +259,8 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             eje.grid(alpha=0.3)
         planos[0].legend(fontsize=7, loc="upper right")
         _rotular_grilla(planos, "Velocidad [m/s]", "Densidad de probabilidad [s/m]")
-        _guardar(fig, ruta)
+        fig.suptitle("Histograma de velocidades por experimento (instantánea vs. media por peatón)", fontsize=11)
+        _guardar(fig, ruta, rect=(0, 0, 1, 0.96))
         return True
 
     # 3. caja
@@ -301,7 +304,7 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             ],
             fontsize=8, loc="upper right",
         )
-        eje.set_title("Bigotes a 1,5·IQR; se dibuja una muestra de los atípicos", fontsize=9)
+        eje.set_title("Distribución de velocidades por experimento (bigotes a 1,5·IQR; muestra de atípicos)", fontsize=10)
         _guardar(fig, ruta)
         return True
 
@@ -313,7 +316,7 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
                     and e.cinematica_peaton is not None and not e.cinematica_peaton.empty]
         if not elegidos:
             return False
-        fig, ejes = plt.subplots(1, len(elegidos), figsize=(6.0 * len(elegidos), 4.2), squeeze=False)
+        fig, ejes = plt.subplots(1, len(elegidos), figsize=(6.0 * len(elegidos), 4.4), squeeze=False)
         paleta = plt.get_cmap("tab10")
         for eje, exp in zip(ejes[0], elegidos):
             fps = exp.fps_efectivo(contexto.fps)
@@ -334,10 +337,11 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             eje.set_ylim(bottom=0)
             eje.grid(alpha=0.3)
             eje.legend(fontsize=7, loc="upper right")
-        _guardar(fig, ruta)
+        fig.suptitle("Serie temporal de rapidez: señal original vs. suavizado por media móvil", fontsize=11)
+        _guardar(fig, ruta, rect=(0, 0, 1, 0.94))
         return True
 
-    # 5. mapa de ocupacion
+    # 5. mapa de ocupacion (frecuencia acumulada vs. densidad instantanea pico)
 
     def _fig_mapa_ocupacion(self, exps, colores, resultado, contexto, ruta) -> bool:
         elegidos = [e for e in self._elegir(exps, self.experimentos_trayectorias) if not e.datos.empty]
@@ -345,32 +349,48 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             return False
         c = self.corredor
         res = float(contexto.resolucion_grilla)
-        # bordes alineados a la grilla: el corredor con un poco de margen a cada lado
-        x_bordes = np.arange(np.floor((c.x_min - 0.5) / res), np.ceil((c.x_max + 0.5) / res) + 1) * res
-        y_bordes = np.arange(np.floor((c.y_min - 2.0) / res), np.ceil((c.y_max + 2.0) / res) + 1) * res
-        mapas = []
-        for exp in elegidos:
-            d = exp.datos
-            n_frames = int(d["frame"].max() - d["frame"].min() + 1)
-            cuentas, _, _ = np.histogram2d(d["x"].to_numpy(dtype=float), d["y"].to_numpy(dtype=float),
-                                           bins=[x_bordes, y_bordes])
-            # observaciones por celda / frames / area de la celda = peatones por m² en promedio
-            mapas.append(cuentas / (n_frames * res * res))
-        vmax = max(float(m.max()) for m in mapas)
-        fig, ejes = plt.subplots(1, len(mapas), figsize=(3.2 * len(mapas) + 1.2, 7.2), squeeze=False)
-        imagen = None
-        for eje, exp, mapa in zip(ejes[0], elegidos, mapas):
-            imagen = eje.pcolormesh(x_bordes, y_bordes, mapa.T, cmap="viridis", vmin=0, vmax=vmax)
-            for pared in (c.x_min, c.x_max):
-                eje.axvline(pared, color="white", lw=1.5)
-            for y in (c.y_medicion_min, c.y_medicion_max):
-                eje.axhline(y, color="white", ls=":", lw=0.8)
-            eje.set_aspect("equal")
-            eje.set_title(f"Exp. {_codigo(exp.nombre)}", fontsize=10)
-            eje.set_xlabel("x [m]")
+        grillas = [calcular_grilla_ocupacion(exp.datos, c, res) for exp in elegidos]
+
+        vmax_frec = max(float(g.frecuencia.max()) for g in grillas)
+        vmax_inst = max(float(g.densidad_instantanea_pico.max()) for g in grillas)
+
+        fig, ejes = plt.subplots(2, len(grillas), figsize=(3.4 * len(grillas) + 1.4, 11.2), squeeze=False)
+        img_frec = None
+        img_inst = None
+        for col_idx, (exp, g) in enumerate(zip(elegidos, grillas)):
+            # Fila 0: frecuencia acumulada de observaciones [obs/celda]
+            eje_f = ejes[0][col_idx]
+            img_frec = eje_f.pcolormesh(g.x_bordes, g.y_bordes, g.frecuencia.T, cmap="viridis", vmin=0, vmax=vmax_frec)
+            eje_f.set_title(f"Exp. {_codigo(exp.nombre)} — Frecuencia acumulada\n({g.n_frames} frames)", fontsize=9)
+
+            # Fila 1: densidad instantánea en el frame de máxima ocupación [p/m²]
+            eje_i = ejes[1][col_idx]
+            img_inst = eje_i.pcolormesh(
+                g.x_bordes, g.y_bordes, g.densidad_instantanea_pico.T, cmap="magma", vmin=0, vmax=vmax_inst
+            )
+            eje_i.set_title(
+                f"Exp. {_codigo(exp.nombre)} — Dens. instantánea pico\n(frame {g.frame_pico}, n={g.n_peatones_pico})",
+                fontsize=9,
+            )
+
+            for eje in (eje_f, eje_i):
+                for pared in (c.x_min, c.x_max):
+                    eje.axvline(pared, color="white", lw=1.4)
+                for y in (c.y_medicion_min, c.y_medicion_max):
+                    eje.axhline(y, color="white", ls=":", lw=0.8)
+                eje.set_aspect("equal")
+            eje_i.set_xlabel("x [m]")
+
         ejes[0][0].set_ylabel("y [m]")
-        fig.colorbar(imagen, ax=list(ejes[0]), label=f"Densidad media [p/m²] (celdas de {res:g} m)",
-                     shrink=0.7, pad=0.03)
+        ejes[1][0].set_ylabel("y [m]")
+        fig.colorbar(img_frec, ax=list(ejes[0]), label=f"Frecuencia acumulada [obs/celda] (celda {res:g} m)",
+                     shrink=0.82, pad=0.03)
+        fig.colorbar(img_inst, ax=list(ejes[1]), label=f"Densidad instantánea pico [p/m²] (celda {res:g} m)",
+                     shrink=0.82, pad=0.03)
+        fig.suptitle(
+            f"Mapa de calor espacial (celdas de {res:g} m): frecuencia acumulada vs. densidad instantánea pico",
+            fontsize=11, y=0.99,
+        )
         _guardar(fig, ruta, ajustar=False)
         return True
 
@@ -432,8 +452,12 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             eje.plot(s_curva, weidmann.predecir(s_curva), color="crimson", lw=2.0,
                      label=f"Weidmann: v₀ = {v0:.2f} m/s, T = {T:.2f} s, ℓ = {ell:.2f} m")
         estrategia = getattr(self.modelado, "estrategia_efectiva", "")
-        if estrategia:
-            eje.set_title(f"Validación: {estrategia}", fontsize=10)
+        titulo_fig6 = (
+            f"Espaciamiento medio vs. velocidad y ajustes (validación: {estrategia})"
+            if estrategia
+            else "Espaciamiento medio frente a velocidad"
+        )
+        eje.set_title(titulo_fig6, fontsize=10)
         eje.set_xlabel("Espaciamiento medio a los K vecinos, s̄ [m]")
         eje.set_ylabel("Velocidad instantánea, v [m/s]")
         eje.set_xlim(0, s_max)
@@ -533,6 +557,7 @@ class Visualizacion(EtapaPipeline[ResultadoAnalisis, ResultadoAnalisis]):
             ],
             fontsize=8, loc="upper left",
         )
+        eje.set_title("Comparación de flujo específico y densidad en estado estacionario (q = ρ·v vs. J/W)", fontsize=10)
         eje.set_xlabel("Densidad [p/m²]")
         eje.set_ylabel("Flujo específico [p/(m·s)]")
         eje.set_xlim(left=0)

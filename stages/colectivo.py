@@ -10,6 +10,7 @@ from models.experimento import Experimento
 from models.resultado_analisis import ResultadoAnalisis
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
+from stages.espacial import calcular_grilla_ocupacion
 
 
 class ComparacionExperimentos(EtapaPipeline[list[Experimento], ResultadoAnalisis]):
@@ -82,6 +83,7 @@ class ComparacionExperimentos(EtapaPipeline[list[Experimento], ResultadoAnalisis
                 "tiempo_medio": self._promedio_individual(exp, "tiempo_total"),
                 "eficiencia_media": self._promedio_individual(exp, "eficiencia"),
                 "pct_tiempo_detenido_medio": self._promedio_individual(exp, "pct_tiempo_detenido"),
+                **self._indicadores_comparativos_lab2(exp, datos, contexto.resolucion_grilla),
             }
             print(
                 f"  {exp.nombre}: análisis colectivo (Densidad: {densidad:.3f} p/m², máx {densidad_maxima:.3f} p/m², "
@@ -352,3 +354,68 @@ class ComparacionExperimentos(EtapaPipeline[list[Experimento], ResultadoAnalisis
             return float(experimento.individual[clave].mean())
         valores = [ind[clave] for ind in experimento.resultados_individuales.values() if clave in ind]
         return float(np.mean(valores)) if valores else 0.0
+
+    def _indicadores_comparativos_lab2(
+        self,
+        experimento: Experimento,
+        datos: pd.DataFrame,
+        resolucion_grilla: float,
+    ) -> dict[str, Any]:
+        """Reúne las métricas del Lab 2 disponibles en el experimento para la comparación integral."""
+        extras: dict[str, Any] = {}
+
+        est = getattr(experimento, "estadistica_velocidades", None)
+        if est is not None and not est.empty and "unidad_analisis" in est.columns:
+            por_unidad = est.set_index("unidad_analisis")
+            if "instantanea" in por_unidad.index:
+                f = por_unidad.loc["instantanea"]
+                extras.update({
+                    "v_inst_media": float(f["media"]),
+                    "v_inst_mediana": float(f["mediana"]),
+                    "v_inst_std": float(f["desviacion_estandar"]),
+                    "v_inst_iqr": float(f["iqr"]),
+                    "v_inst_p10": float(f["p10"]),
+                    "v_inst_p90": float(f["p90"]),
+                    "pct_atipicos_inst": float(f["pct_atipicos"]),
+                })
+            if "por_peaton" in por_unidad.index:
+                f = por_unidad.loc["por_peaton"]
+                extras.update({
+                    "v_peaton_mediana": float(f["mediana"]),
+                    "v_peaton_std": float(f["desviacion_estandar"]),
+                    "v_peaton_iqr": float(f["iqr"]),
+                    "pct_atipicos_peaton": float(f["pct_atipicos"]),
+                })
+
+        esp = getattr(experimento, "espaciamiento", None)
+        if esp is not None and not esp.empty:
+            s = esp["s_mean"].to_numpy(dtype=float)
+            extras.update({
+                "s_mean_media": float(np.mean(s)),
+                "s_mean_mediana": float(np.median(s)),
+                "s_mean_std": float(np.std(s, ddof=1)) if len(s) >= 2 else float("nan"),
+                "n_pares_espaciamiento": int(len(s)),
+            })
+
+        pred = getattr(experimento, "predicciones_modelado", None)
+        if pred is not None and not pred.empty:
+            conjuntos = sorted(set(pred["conjunto"].astype(str)))
+            e_lin = pred["residuo_lineal"].to_numpy(dtype=float)
+            e_wei = pred["residuo_weidmann"].to_numpy(dtype=float)
+            ok_lin = np.isfinite(e_lin)
+            ok_wei = np.isfinite(e_wei)
+            extras.update({
+                "conjunto_modelado": conjuntos[0] if len(conjuntos) == 1 else "+".join(conjuntos),
+                "rmse_lineal_global": float(np.sqrt(np.mean(e_lin[ok_lin] ** 2))) if ok_lin.any() else float("nan"),
+                "rmse_weidmann_global": float(np.sqrt(np.mean(e_wei[ok_wei] ** 2))) if ok_wei.any() else float("nan"),
+            })
+
+        if not datos.empty:
+            grilla = calcular_grilla_ocupacion(datos, self.corredor, resolucion_grilla)
+            extras.update({
+                "ocupacion_celda_max_obs": int(grilla.frecuencia.max()),
+                "densidad_media_celda_max": float(grilla.densidad_media.max()),
+                "densidad_instantanea_pico_celda_max": float(grilla.densidad_instantanea_pico.max()),
+            })
+
+        return extras

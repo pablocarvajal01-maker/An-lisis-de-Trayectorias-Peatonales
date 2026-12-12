@@ -2,13 +2,16 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
+from models.corredor import Corredor
 from models.experimento import Experimento
 from models.resultado_analisis import ResultadoAnalisis
 from pipeline.contexto import ContextoPipeline
 from pipeline.etapa import EtapaPipeline
 from pipeline.paralelo import guardar_csvs
+from stages.espacial import calcular_grilla_ocupacion
 
 # una fila es un dict columna -> valor, cada tabla es una lista de filas
 Fila = dict[str, object]
@@ -26,9 +29,14 @@ class ExportacionResultados(EtapaPipeline[ResultadoAnalisis, None]):
         contexto: ContextoPipeline,
     ) -> None:
         """Guarda los resultados en la ruta de salida configurada."""
-        self._exportar(resultados, contexto.ruta_salida)
+        self._exportar(resultados, contexto.ruta_salida, contexto.resolucion_grilla)
 
-    def _exportar(self, resultados: ResultadoAnalisis, ruta_salida: Path) -> None:
+    def _exportar(
+        self,
+        resultados: ResultadoAnalisis,
+        ruta_salida: Path,
+        resolucion_grilla: float = 0.5,
+    ) -> None:
         """Exporta los resultados a la ruta indicada usando DataFrames de Pandas."""
         ruta_salida.mkdir(parents=True, exist_ok=True)
         experimentos = resultados.experimentos
@@ -47,6 +55,16 @@ class ExportacionResultados(EtapaPipeline[ResultadoAnalisis, None]):
         for nombre, filas in tablas.items():
             self._escribir_csv(ruta_salida / nombre, filas)
             print(f"  {nombre}: {len(filas)} filas")
+
+        serie_vel = self._tabla_velocidad_temporal(experimentos)
+        if not serie_vel.empty:
+            self._escribir_dataframe(ruta_salida / "serie_velocidad_temporal.csv", serie_vel)
+            print(f"  serie_velocidad_temporal.csv: {len(serie_vel)} filas")
+
+        mapa_calor = self._tabla_mapa_calor(experimentos, resolucion_grilla)
+        if not mapa_calor.empty:
+            self._escribir_dataframe(ruta_salida / "mapa_calor_espacial.csv", mapa_calor)
+            print(f"  mapa_calor_espacial.csv: {len(mapa_calor)} filas")
 
         if self.exportar_datos_validados:
             self._exportar_datos_validados(experimentos, ruta_salida)
@@ -129,6 +147,59 @@ class ExportacionResultados(EtapaPipeline[ResultadoAnalisis, None]):
         ]
 
     @staticmethod
+    def _tabla_velocidad_temporal(experimentos: list[Experimento]) -> pd.DataFrame:
+        """Resume por segundo y experimento la rapidez original, suavizada y aceleración tangencial."""
+        partes: list[pd.DataFrame] = []
+        for exp in experimentos:
+            cin = getattr(exp, "cinematica", None)
+            if cin is None or cin.empty:
+                continue
+            segundos = np.floor(cin["t_v"].to_numpy(dtype=float)).astype(int)
+            cols_suav = sorted(c for c in cin.columns if c.startswith("v_suav_k"))
+            agregaciones: dict[str, tuple[str, str]] = {
+                "n_tramos": ("v", "size"),
+                "v_media": ("v", "mean"),
+                "v_mediana": ("v", "median"),
+                "v_std": ("v", "std"),
+                "a_t_media": ("a_t", "mean"),
+                "a_t_std": ("a_t", "std"),
+            }
+            for col in cols_suav:
+                agregaciones[f"{col}_media"] = (col, "mean")
+            resumen = (
+                cin.assign(tiempo_s=segundos)
+                .groupby("tiempo_s", sort=True)
+                .agg(**agregaciones)
+                .reset_index()
+            )
+            resumen.insert(0, "experimento", exp.nombre)
+            partes.append(resumen)
+        if not partes:
+            return pd.DataFrame()
+        return pd.concat(partes, ignore_index=True)
+
+    @staticmethod
+    def _tabla_mapa_calor(experimentos: list[Experimento], resolucion_grilla: float) -> pd.DataFrame:
+        """Agrega espacialmente la ocupación por celda (frecuencia acumulada y densidad instantánea pico)."""
+        corredor = Corredor()
+        partes = [
+            calcular_grilla_ocupacion(exp.datos, corredor, resolucion_grilla).a_dataframe(exp.nombre)
+            for exp in experimentos
+            if not exp.datos.empty
+        ]
+        partes = [p for p in partes if not p.empty]
+        if not partes:
+            return pd.DataFrame()
+        return pd.concat(partes, ignore_index=True)
+
+    @staticmethod
+    def _escribir_dataframe(ruta: Path, tabla: pd.DataFrame) -> None:
+        copia = tabla.copy()
+        for col in copia.select_dtypes(include="floating").columns:
+            copia[col] = copia[col].round(6)
+        copia.to_csv(ruta, index=False, lineterminator="\n")
+
+    @staticmethod
     def _escribir_csv(ruta: Path, filas: list[Fila]) -> None:
         """Escribe la tabla en formato CSV usando Pandas con redondeo a 6 decimales."""
         if not filas:
@@ -136,6 +207,4 @@ class ExportacionResultados(EtapaPipeline[ResultadoAnalisis, None]):
             return
         columnas = list(dict.fromkeys(columna for fila in filas for columna in fila))
         tabla = pd.DataFrame(filas, columns=columnas)
-        for col in tabla.select_dtypes(include="floating").columns:
-            tabla[col] = tabla[col].round(6)
-        tabla.to_csv(ruta, index=False, lineterminator="\n")
+        ExportacionResultados._escribir_dataframe(ruta, tabla)

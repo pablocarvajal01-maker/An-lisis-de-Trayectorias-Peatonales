@@ -8,12 +8,15 @@ from pathlib import Path
 
 import pandas as pd
 
+from models.corredor import Corredor
 from models.experimento import Experimento
 from models.observacion import Observacion, a_tabla
 from models.resultado_analisis import ResultadoAnalisis
 from pipeline.contexto import ContextoPipeline
+from stages.cinematica import AnalisisCinematico
 from stages.colectivo import ComparacionExperimentos
-from stages.espacial import AnalisisEspacial
+from stages.espacial import AnalisisEspacial, calcular_grilla_ocupacion
+from stages.estadistica import AnalisisEstadistico
 from stages.exportacion import ExportacionResultados
 
 FPS = 16.0
@@ -108,11 +111,53 @@ class TestExportacionPandasYLimpieza(unittest.TestCase):
             _callado(ExportacionResultados(), res, ContextoPipeline(None, salida))
             limp = pd.read_csv(salida / "limpieza.csv")
             val = pd.read_csv(salida / "datos_validados" / "exp_limp.csv")
+            mapa = pd.read_csv(salida / "mapa_calor_espacial.csv")
         self.assertEqual(len(limp), 1)
         self.assertEqual(limp["experimento"].iloc[0], "exp_limp")
         self.assertEqual(int(limp["huecos_temporales"].iloc[0]), 2)
         self.assertEqual(len(val), 2)
         self.assertEqual(list(val.columns), ["id_peaton", "frame", "x", "y", "z", "flag"])
+        self.assertGreater(len(mapa), 0)
+        self.assertIn("frecuencia_acumulada", mapa.columns)
+        self.assertIn("densidad_instantanea_pico", mapa.columns)
+
+    def test_grilla_ocupacion_distingue_frecuencia_acumulada_y_densidad_instantanea(self):
+        obs = [
+            Observacion(1, 0, 0.1, 0.1, 1.7),
+            Observacion(1, 1, 0.1, 0.1, 1.7),
+            Observacion(2, 1, 0.2, 0.2, 1.7),
+            Observacion(3, 1, 0.3, 0.3, 1.7),
+        ]
+        grilla = calcular_grilla_ocupacion(a_tabla(obs), Corredor(), resolucion=0.5)
+        self.assertEqual(grilla.n_frames, 2)
+        self.assertEqual(grilla.frame_pico, 1)
+        self.assertEqual(grilla.n_peatones_pico, 3)
+        self.assertAlmostEqual(float(grilla.frecuencia.max()), 4.0)
+        self.assertAlmostEqual(float(grilla.densidad_media.max()), 8.0)
+        self.assertAlmostEqual(float(grilla.densidad_instantanea_pico.max()), 12.0)
+
+    def test_exporta_serie_velocidad_temporal_y_enriquece_resumen_comparativo(self):
+        obs = [Observacion(1, f, 0.1, f * 0.0625, 1.7) for f in range(32)]
+        exp = Experimento("exp_full", datos=a_tabla(obs))
+        ctx = ContextoPipeline(None, None, FPS)
+        _callado(AnalisisCinematico(), [exp], ctx)
+        _callado(AnalisisEstadistico(), [exp], ctx)
+        res = _callado(ComparacionExperimentos(), [exp], ctx)
+
+        fila = res.comparacion["exp_full"]
+        self.assertIn("v_inst_mediana", fila)
+        self.assertIn("pct_atipicos_inst", fila)
+        self.assertIn("ocupacion_celda_max_obs", fila)
+        self.assertIn("densidad_instantanea_pico_celda_max", fila)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            salida = Path(tmp)
+            _callado(ExportacionResultados(), res, ContextoPipeline(None, salida, FPS))
+            serie = pd.read_csv(salida / "serie_velocidad_temporal.csv")
+        self.assertGreater(len(serie), 0)
+        self.assertIn("v_media", serie.columns)
+        self.assertIn("a_t_media", serie.columns)
+        self.assertIn("v_suav_k16_media", serie.columns)
 
 
 if __name__ == "__main__":
