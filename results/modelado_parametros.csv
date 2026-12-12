@@ -1,4 +1,9 @@
 alcance,estrategia_validacion,modelo,convergio,parametro,valor,error_estandar,ic95_inferior,ic95_superior,incertidumbre_valida,nota_incertidumbre
+global,experimentos,lineal,True,a,0.048828,0.001451,0.045985,0.051671,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,lineal,True,b,0.587342,0.001366,0.584665,0.590019,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,v0,1.627353,0.006332,1.614941,1.639764,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,T,0.648197,0.002920,0.642474,0.653920,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
+global,experimentos,weidmann,True,ell,0.444586,0.001752,0.441152,0.448020,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,lineal,True,a,-0.324101,0.000897,-0.325859,-0.322342,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,lineal,True,b,0.894204,0.000897,0.892446,0.895963,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).
 global,bloques_temporales,weidmann,True,v0,1.752043,0.004440,1.743340,1.760746,True,Aproximación asintótica (asume independencia; autocorrelación temporal puede subestimar SE).

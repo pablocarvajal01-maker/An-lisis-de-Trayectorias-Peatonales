@@ -1,5 +1,5 @@
 {
-  "fecha_ejecucion_utc": "2026-12-11T23:07:19.765117+00:00",
+  "fecha_ejecucion_utc": "2026-12-12T00:28:47.015280+00:00",
   "ruta_entrada": "data",
   "ruta_salida": "results",
   "fps": 16.0,
@@ -7,6 +7,6 @@
   "k_vecinos": 10,
   "formato_figuras": "png",
   "resolucion_grilla": 0.5,
-  "estrategia_validacion": "bloques_temporales",
+  "estrategia_validacion": "experimentos",
   "proporcion_entrenamiento": 0.8
 }
