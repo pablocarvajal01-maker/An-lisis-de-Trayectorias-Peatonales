@@ -11,13 +11,22 @@ Incluye:
   - Incertidumbre de parámetros: SE(θ_j) = sqrt(Cov(θ)_jj) e IC 95% = θ_hat ± 1.96*SE,
     reportados como válidos solo cuando la covarianza es finita, bien condicionada y
     los parámetros no quedan pegados a los límites del ajuste.
-  - Validación fuera de muestra sin fuga temporal:
+  - Validación fuera de muestra sin fuga temporal. Se corren las DOS estrategias y las dos
+    quedan en los CSV (columna estrategia_validacion), para compararlas en el informe:
       * `bloques_temporales`: reserva el bloque final (1 - proporcion_entrenamiento) de
         cada experimento con un margen de separación (embargo) igual a ventana_suavizado
-        frames para evitar autocorrelación inmediata en la frontera.
-      * `experimentos`: reserva experimentos independientes estratificados por
-        espaciamiento medio para test (con respaldo documentado a bloques temporales si
-        hay menos de 2 experimentos).
+        frames para evitar autocorrelación inmediata en la frontera. El test sale de los
+        mismos experimentos del ajuste: mide cuánto aguanta el modelo dentro de condiciones
+        ya vistas.
+      * `experimentos`: reserva experimentos completos para test, así que mide si el modelo
+        generaliza a condiciones (densidades) que no vio. Con la partición fija
+        (PARTICION_EXPERIMENTOS) se ajusta con 01, 03, 05 y 07, se evalúa con 02, 04, 06 y 08
+        y el 09 queda aparte (conjunto "aparte"): se evalúa con el modelo ya ajustado, nunca
+        entra al ajuste. Si los nombres no calzan con la partición fija, se reserva un
+        experimento de cada tantos estratificado por espaciamiento medio. Con menos de
+        2 experimentos se vuelve a bloques temporales (respaldo documentado).
+  La estrategia pedida con --estrategia-validacion es la principal: define las predicciones
+  exportadas y los atributos del objeto (estrategia_efectiva, experimentos_test, ...).
 """
 
 from dataclasses import dataclass
@@ -42,6 +51,18 @@ Z_IC95 = 1.96
 MIN_OBSERVACIONES_AJUSTE = 10
 UMBRAL_VARIABILIDAD_R2 = 1e-12
 MAX_CONDICION_COV = 1e12
+
+ESTRATEGIA_BLOQUES = "bloques_temporales"
+ESTRATEGIA_EXPERIMENTOS = "experimentos"
+
+# Partición fija por experimentos, por el código al final del nombre (uni_corr_500_01 -> "01").
+# ajuste: entra al ajuste | test: se evalúa fuera de muestra | lo demás (el 09) queda aparte:
+# se evalúa con el modelo ya ajustado y no entra al ajuste. El 09 tiene 20,6 % de tiempo
+# detenido y un flujo de 1,3 p/s, así que se analiza como caso de extrapolación.
+PARTICION_EXPERIMENTOS = {
+    "ajuste": ("01", "03", "05", "07"),
+    "test": ("02", "04", "06", "08"),
+}
 
 COLUMNAS_PARAMETROS = [
     "alcance",
@@ -252,6 +273,11 @@ class AjusteModelo:
         return filas
 
 
+def _codigo_experimento(nombre: str) -> str:
+    """Código al final del nombre: uni_corr_500_01 -> '01'."""
+    return nombre.rsplit("_", 1)[-1]
+
+
 class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Experimento]]):
     """Ajusta, evalúa y valida los modelos lineal y de Weidmann con SciPy."""
 
@@ -260,16 +286,23 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         ajustar_por_experimento: bool = True,
         exportar_predicciones: bool = True,
         maxfev: int = 20000,
+        particion_experimentos: dict[str, tuple[str, ...]] | None = PARTICION_EXPERIMENTOS,
     ) -> None:
         self.ajustar_por_experimento = ajustar_por_experimento
         self.exportar_predicciones = exportar_predicciones
         self.maxfev = maxfev
+        # None desactiva la partición fija y deja solo la estratificada por espaciamiento medio
+        self.particion_experimentos = particion_experimentos
         self.parametros = pd.DataFrame(columns=COLUMNAS_PARAMETROS)
         self.metricas = pd.DataFrame(columns=COLUMNAS_METRICAS)
         self.resumen_residuos = pd.DataFrame(columns=COLUMNAS_RESIDUOS_RESUMEN)
+        # ajustes de la estrategia principal y de cada estrategia ejecutada (pa las figuras)
         self.ajustes_globales: dict[str, AjusteModelo] = {}
+        self.ajustes_por_estrategia: dict[str, dict[str, AjusteModelo]] = {}
         self.estrategia_efectiva: str = ""
+        self.estrategias_ejecutadas: list[str] = []
         self.experimentos_test: list[str] = []
+        self.experimentos_aparte: list[str] = []
 
     def ejecutar(
         self,
@@ -288,7 +321,10 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         filas_metricas: list[dict[str, Any]] = []
         filas_residuos: list[dict[str, Any]] = []
         self.ajustes_globales = {}
+        self.ajustes_por_estrategia = {}
+        self.estrategias_ejecutadas = []
         self.experimentos_test = []
+        self.experimentos_aparte = []
 
         if not con_datos:
             print("  Modelado: sin observaciones válidas de espaciamiento para ajustar modelos.")
@@ -298,27 +334,43 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
             self._exportar_salidas(experimentos, contexto)
             return experimentos
 
-        # 1. Separación train/test para el modelo global (sin fuga temporal)
-        train_global, test_global, estrategia_ef, exps_test = self._separar_global(con_datos, contexto)
-        self.estrategia_efectiva = estrategia_ef
-        self.experimentos_test = exps_test
+        # 1. Modelo global con cada estrategia de validación (sin fuga temporal).
+        # La pedida por el usuario va primero y es la principal; la otra queda al lado
+        # para comparar en el informe. Con un solo experimento no hay nada que comparar.
+        principal = contexto.estrategia_validacion
+        estrategias = [principal]
+        if len(con_datos) >= 2:
+            estrategias.append(ESTRATEGIA_BLOQUES if principal == ESTRATEGIA_EXPERIMENTOS else ESTRATEGIA_EXPERIMENTOS)
 
-        aj_lin_g, aj_wei_g = self._ajustar_y_registrar(
-            alcance="global",
-            estrategia=estrategia_ef,
-            train_df=train_global,
-            test_df=test_global,
-            filas_params=filas_params,
-            filas_metricas=filas_metricas,
-            filas_residuos=filas_residuos,
-        )
-        self.ajustes_globales = {"lineal": aj_lin_g, "weidmann": aj_wei_g}
+        resumenes: list[tuple[str, list[str], list[str]]] = []
+        for i, estrategia in enumerate(estrategias):
+            train, test, aparte, estrategia_ef, exps_test, exps_aparte = self._separar_global(
+                con_datos, contexto, estrategia
+            )
+            aj_lin, aj_wei = self._ajustar_y_registrar(
+                alcance="global",
+                estrategia=estrategia_ef,
+                train_df=train,
+                test_df=test,
+                filas_params=filas_params,
+                filas_metricas=filas_metricas,
+                filas_residuos=filas_residuos,
+                aparte_df=aparte,
+            )
+            self.ajustes_por_estrategia[estrategia_ef] = {"lineal": aj_lin, "weidmann": aj_wei}
+            self.estrategias_ejecutadas.append(estrategia_ef)
+            resumenes.append((estrategia_ef, exps_test, exps_aparte))
 
-        # Guardar predicciones y residuos del modelo global sobre cada experimento
-        pred_global = self._construir_tabla_predicciones(train_global, test_global, aj_lin_g, aj_wei_g)
-        for exp in experimentos:
-            sub = pred_global[pred_global["experimento"] == exp.nombre].reset_index(drop=True)
-            exp.predicciones_modelado = sub
+            if i == 0:
+                self.estrategia_efectiva = estrategia_ef
+                self.experimentos_test = exps_test
+                self.experimentos_aparte = exps_aparte
+                self.ajustes_globales = {"lineal": aj_lin, "weidmann": aj_wei}
+                # predicciones y residuos de la estrategia principal sobre cada experimento
+                pred_global = self._construir_tabla_predicciones(train, test, aj_lin, aj_wei, aparte)
+                for exp in experimentos:
+                    sub = pred_global[pred_global["experimento"] == exp.nombre].reset_index(drop=True)
+                    exp.predicciones_modelado = sub
 
         # 2. Ajustes individuales por experimento (usando bloques temporales propios)
         if self.ajustar_por_experimento:
@@ -330,7 +382,7 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
                 )
                 self._ajustar_y_registrar(
                     alcance=exp.nombre,
-                    estrategia="bloques_temporales",
+                    estrategia=ESTRATEGIA_BLOQUES,
                     train_df=tr_e,
                     test_df=te_e,
                     filas_params=filas_params,
@@ -341,7 +393,8 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         self.parametros = pd.DataFrame(filas_params, columns=COLUMNAS_PARAMETROS)
         self.metricas = pd.DataFrame(filas_metricas, columns=COLUMNAS_METRICAS)
         self.resumen_residuos = pd.DataFrame(filas_residuos, columns=COLUMNAS_RESIDUOS_RESUMEN)
-        self._imprimir_resumen_global(estrategia_ef, exps_test)
+        for estrategia_ef, exps_test, exps_aparte in resumenes:
+            self._imprimir_resumen_global(estrategia_ef, exps_test, exps_aparte)
         self._exportar_salidas(experimentos, contexto)
         return experimentos
 
@@ -349,10 +402,17 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         self,
         experimentos: list[Experimento],
         contexto: ContextoPipeline,
-    ) -> tuple[pd.DataFrame, pd.DataFrame, str, list[str]]:
-        """Separa train y test según estrategia configurada, sin mezcla aleatoria de frames."""
-        estrategia = contexto.estrategia_validacion
-        if estrategia == "experimentos" and len(experimentos) >= 2:
+        estrategia: str,
+    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str, list[str], list[str]]:
+        """Separa train, test y aparte según la estrategia, sin mezcla aleatoria de frames.
+
+        Devuelve (train, test, aparte, estrategia efectiva, nombres de test, nombres aparte).
+        """
+        if estrategia == ESTRATEGIA_EXPERIMENTOS and len(experimentos) >= 2:
+            fija = self._separar_experimentos_fijo(experimentos)
+            if fija is not None:
+                return fija
+
             # ordenar por espaciamiento medio y seleccionar test estratificado
             ordenados = sorted(experimentos, key=lambda e: float(e.espaciamiento["s_mean"].mean()))
             n_exp = len(ordenados)
@@ -381,14 +441,16 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
             return (
                 pd.concat(train_partes, ignore_index=True),
                 pd.concat(test_partes, ignore_index=True),
-                "experimentos",
+                pd.DataFrame(),
+                ESTRATEGIA_EXPERIMENTOS,
                 nombres_test,
+                [],
             )
 
         # estrategia bloques_temporales (o respaldo cuando solo hay 1 experimento)
         estrategia_ef = (
-            "bloques_temporales"
-            if estrategia == "bloques_temporales"
+            ESTRATEGIA_BLOQUES
+            if estrategia == ESTRATEGIA_BLOQUES
             else "bloques_temporales_respaldo"
         )
         train_partes = []
@@ -404,8 +466,44 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         return (
             pd.concat(train_partes, ignore_index=True) if train_partes else pd.DataFrame(),
             pd.concat(test_partes, ignore_index=True) if test_partes else pd.DataFrame(),
+            pd.DataFrame(),
             estrategia_ef,
             [],
+            [],
+        )
+
+    def _separar_experimentos_fijo(
+        self,
+        experimentos: list[Experimento],
+    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str, list[str], list[str]] | None:
+        """Partición fija por código de experimento; None si no aplica a estos nombres.
+
+        Aplica solo si hay al menos un experimento de ajuste y uno de test entre los
+        cargados. Todo lo que no está ni en ajuste ni en test queda aparte: se evalúa con el
+        modelo ya ajustado y no influye en el ajuste.
+        """
+        if not self.particion_experimentos:
+            return None
+        por_codigo = {_codigo_experimento(e.nombre): e for e in experimentos}
+        ajuste = [por_codigo[c] for c in self.particion_experimentos.get("ajuste", ()) if c in por_codigo]
+        test = [por_codigo[c] for c in self.particion_experimentos.get("test", ()) if c in por_codigo]
+        if not ajuste or not test:
+            return None
+        usados = {e.nombre for e in ajuste + test}
+        aparte = [e for e in experimentos if e.nombre not in usados]
+
+        def unir(lista: list[Experimento]) -> pd.DataFrame:
+            if not lista:
+                return pd.DataFrame()
+            return pd.concat([e.espaciamiento.assign(experimento=e.nombre) for e in lista], ignore_index=True)
+
+        return (
+            unir(ajuste),
+            unir(test),
+            unir(aparte),
+            ESTRATEGIA_EXPERIMENTOS,
+            [e.nombre for e in test],
+            [e.nombre for e in aparte],
         )
 
     @staticmethod
@@ -442,18 +540,28 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         filas_params: list[dict[str, Any]],
         filas_metricas: list[dict[str, Any]],
         filas_residuos: list[dict[str, Any]],
+        aparte_df: pd.DataFrame | None = None,
     ) -> tuple[AjusteModelo, AjusteModelo]:
-        s_tr = train_df["s_mean"].to_numpy(dtype=float) if not train_df.empty else np.array([], dtype=float)
-        v_tr = train_df["v"].to_numpy(dtype=float) if not train_df.empty else np.array([], dtype=float)
-        s_te = test_df["s_mean"].to_numpy(dtype=float) if not test_df.empty else np.array([], dtype=float)
-        v_te = test_df["v"].to_numpy(dtype=float) if not test_df.empty else np.array([], dtype=float)
+        def columnas(df: pd.DataFrame | None) -> tuple[np.ndarray, np.ndarray]:
+            if df is None or df.empty:
+                return np.array([], dtype=float), np.array([], dtype=float)
+            return df["s_mean"].to_numpy(dtype=float), df["v"].to_numpy(dtype=float)
+
+        s_tr, v_tr = columnas(train_df)
+        s_te, v_te = columnas(test_df)
+        s_ap, v_ap = columnas(aparte_df)
 
         aj_lineal = self.ajustar_lineal(s_tr, v_tr)
         aj_weidmann = self.ajustar_weidmann(s_tr, v_tr)
 
+        conjuntos = [("train", s_tr, v_tr), ("test", s_te, v_te)]
+        # los experimentos aparte no entran al ajuste: solo se evalúan con el modelo ya ajustado
+        if len(s_ap) > 0:
+            conjuntos.append(("aparte", s_ap, v_ap))
+
         for ajuste in (aj_lineal, aj_weidmann):
             filas_params.extend(ajuste.filas_parametros(alcance, estrategia))
-            for conjunto, s_ev, v_ev in (("train", s_tr, v_tr), ("test", s_te, v_te)):
+            for conjunto, s_ev, v_ev in conjuntos:
                 v_pred = ajuste.predecir(s_ev)
                 m = calcular_metricas(v_ev, v_pred)
                 filas_metricas.append({
@@ -608,10 +716,11 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
         test_df: pd.DataFrame,
         aj_lin: AjusteModelo,
         aj_wei: AjusteModelo,
+        aparte_df: pd.DataFrame | None = None,
     ) -> pd.DataFrame:
         partes = []
-        for nombre_conj, df in (("train", train_df), ("test", test_df)):
-            if df.empty:
+        for nombre_conj, df in (("train", train_df), ("test", test_df), ("aparte", aparte_df)):
+            if df is None or df.empty:
                 continue
             s = df["s_mean"].to_numpy(dtype=float)
             v = df["v"].to_numpy(dtype=float)
@@ -634,27 +743,28 @@ class ModeladoVelocidadEspaciamiento(EtapaPipeline[list[Experimento], list[Exper
             return pd.DataFrame(columns=COLUMNAS_PREDICCIONES)
         return pd.concat(partes, ignore_index=True)[COLUMNAS_PREDICCIONES]
 
-    def _imprimir_resumen_global(self, estrategia: str, exps_test: list[str]) -> None:
+    def _imprimir_resumen_global(self, estrategia: str, exps_test: list[str], exps_aparte: list[str]) -> None:
         detalle_exp = f" (test={exps_test})" if exps_test else ""
+        if exps_aparte:
+            detalle_exp += f" (aparte={exps_aparte})"
         print(f"  Modelado global [{estrategia}{detalle_exp}]:")
         for modelo in ("lineal", "weidmann"):
-            m_tr = self.metricas[
+            filas = self.metricas[
                 (self.metricas["alcance"] == "global")
+                & (self.metricas["estrategia_validacion"] == estrategia)
                 & (self.metricas["modelo"] == modelo)
-                & (self.metricas["conjunto"] == "train")
-            ]
-            m_te = self.metricas[
-                (self.metricas["alcance"] == "global")
-                & (self.metricas["modelo"] == modelo)
-                & (self.metricas["conjunto"] == "test")
-            ]
-            if m_tr.empty:
+            ].set_index("conjunto")
+            if "train" not in filas.index or "test" not in filas.index:
                 continue
-            tr, te = m_tr.iloc[0], m_te.iloc[0]
-            print(
+            tr, te = filas.loc["train"], filas.loc["test"]
+            linea = (
                 f"    {modelo:8s} | train (n={int(tr['n'])}): RMSE={tr['rmse']:.4f}, R²={tr['r2']:.4f} | "
                 f"test (n={int(te['n'])}): RMSE={te['rmse']:.4f}, R²={te['r2']:.4f}"
             )
+            if "aparte" in filas.index:
+                ap = filas.loc["aparte"]
+                linea += f" | aparte (n={int(ap['n'])}): RMSE={ap['rmse']:.4f}, R²={ap['r2']:.4f}"
+            print(linea)
 
     def _exportar_salidas(self, experimentos: list[Experimento], contexto: ContextoPipeline) -> None:
         if contexto.ruta_salida is None:
