@@ -27,6 +27,7 @@ from stages import (
     BenchmarkVectorizacion,
     CargaExperimentos,
     ComparacionExperimentos,
+    Visualizacion,      
     ExportacionResultados,
     ModeladoVelocidadEspaciamiento,
     ValidacionExperimentos,
@@ -118,6 +119,8 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         print(f"Error de configuración: {error}", file=sys.stderr)
         return 1
 
+    modelado = ModeladoVelocidadEspaciamiento()
+
     etapas = [
         CargaExperimentos(),
         ValidacionExperimentos(),
@@ -125,10 +128,11 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         BenchmarkVectorizacion(),
         AnalisisEstadistico(),
         AnalisisEspaciamiento(),
-        ModeladoVelocidadEspaciamiento(),
+        modelado,
         AnalisisIndividual(),
         AnalisisEspacial(),
         ComparacionExperimentos(),
+        Visualizacion(modelado),
         ExportacionResultados(),
     ]
     pipeline = Pipeline(etapas)

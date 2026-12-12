@@ -12,6 +12,7 @@ from .carga import CargaExperimentos
 from .cinematica import AnalisisCinematico
 from .preparacion import PreparacionTrayectorias
 from .validacion import ValidacionExperimentos
+from .visualizacion import Visualizacion
 
 __all__ = [
     "AnalisisCinematico",
@@ -26,4 +27,5 @@ __all__ = [
     "ModeladoVelocidadEspaciamiento",
     "PreparacionTrayectorias",
     "ValidacionExperimentos",
+    "Visualizacion",
 ]
