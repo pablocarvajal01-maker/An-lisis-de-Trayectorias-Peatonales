@@ -5,10 +5,12 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from pipeline.contexto import ContextoPipeline
 import pandas as pd
 
+from pipeline import paralelo
+from pipeline.contexto import ContextoPipeline
 from pipeline.paralelo import guardar_csvs, mapear
 from stages.carga import CargaExperimentos
 
@@ -42,6 +44,31 @@ class TestMapear(unittest.TestCase):
         with self.assertRaises(ValueError):
             mapear(falla, [(1,), (2,)], procesos=2)
 
+    def test_el_tope_de_procesos_se_respeta(self):
+        argumentos = [(i,) for i in range(20)]
+
+        class PoolFalso:
+            usados = None
+
+            def __init__(self, max_workers):
+                PoolFalso.usados = max_workers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def submit(self, funcion, *a):
+                return mock.Mock(result=lambda: funcion(*a))
+
+        with mock.patch.object(paralelo, "ProcessPoolExecutor", PoolFalso):
+            with mock.patch.object(paralelo.os, "cpu_count", return_value=32):
+                mapear(cuadrado, argumentos)  # procesos=None
+                self.assertEqual(PoolFalso.usados, paralelo.MAX_PROCESOS)
+            mapear(cuadrado, argumentos, procesos=16)  # pedido explícito
+            self.assertEqual(PoolFalso.usados, paralelo.MAX_PROCESOS)
+
 
 class TestGuardarCsvs(unittest.TestCase):
     def test_el_archivo_es_igual_al_de_to_csv(self):
@@ -69,9 +96,9 @@ class TestCargaParalela(unittest.TestCase):
             contexto = ContextoPipeline(carpeta, carpeta)
             with contextlib.redirect_stdout(io.StringIO()):
                 serie = CargaExperimentos(procesos=1).ejecutar(None, contexto)
-                paralelo = CargaExperimentos(procesos=2, bytes_minimos_paralelo=0).ejecutar(None, contexto)
-        self.assertEqual([e.nombre for e in serie], [e.nombre for e in paralelo])
-        for a, b in zip(serie, paralelo):
+                en_paralelo = CargaExperimentos(procesos=2, bytes_minimos_paralelo=0).ejecutar(None, contexto)
+        self.assertEqual([e.nombre for e in serie], [e.nombre for e in en_paralelo])
+        for a, b in zip(serie, en_paralelo):
             self.assertTrue(a.datos.equals(b.datos))
             self.assertEqual(a.limpieza, b.limpieza)
 
