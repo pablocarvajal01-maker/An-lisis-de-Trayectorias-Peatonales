@@ -9,6 +9,10 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any, Callable, Sequence
 
+# tope de procesos hijos: en Windows cada uno reimporta main.py (pandas, scipy) y
+# reserva memoria virtual; con muchos a la vez se agota el archivo de paginacion
+MAX_PROCESOS = 4
+
 
 def mapear(
     funcion: Callable[..., Any],
@@ -17,15 +21,16 @@ def mapear(
 ) -> list[Any]:
     """[funcion(*a) for a in argumentos], en procesos si hay mas de uno disponible.
 
-    procesos=None usa los nucleos de la maquina (con tope en la cantidad de tareas) y
-    procesos=1 fuerza el modo en serie. El orden del resultado es el de los argumentos y
-    las excepciones de la funcion se propagan con su mismo tipo. funcion tiene que poder
-    pasarse a otro proceso (funcion de modulo o metodo de un objeto simple).
+    procesos=None usa los nucleos de la maquina con tope en MAX_PROCESOS y en la cantidad
+    de tareas; procesos=1 fuerza el modo en serie. Si se pide un numero explicito tambien
+    se respeta el tope. El orden del resultado es el de los argumentos y las excepciones
+    de la funcion se propagan con su mismo tipo. funcion tiene que poder pasarse a otro
+    proceso (funcion de modulo o metodo de un objeto simple).
     """
     argumentos = list(argumentos)
     if procesos is None:
         procesos = os.cpu_count() or 1
-    procesos = min(procesos, len(argumentos))
+    procesos = min(procesos, MAX_PROCESOS, len(argumentos))
     if procesos <= 1:
         return [funcion(*a) for a in argumentos]
     try:
@@ -35,7 +40,6 @@ def mapear(
     except BrokenProcessPool:
         # si el sistema no deja crear procesos, se hace en serie igual
         return [funcion(*a) for a in argumentos]
-
 
 def _guardar_csv(tabla: Any, ruta: Any, opciones: dict[str, Any]) -> None:
     tabla.to_csv(ruta, **opciones)
